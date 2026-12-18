@@ -7,13 +7,14 @@ import Speech
 /// an utterance ends when the transcript has not changed for `endpointSilence` seconds.
 final class SpeechPipeline {
     enum Failure: Error, CustomStringConvertible {
-        case microphoneDenied, speechDenied, recognizerUnavailable
+        case microphoneDenied, speechDenied, recognizerUnavailable, onDeviceSpeechUnavailable
 
         var description: String {
             switch self {
             case .microphoneDenied: "Microphone access was denied."
             case .speechDenied: "Speech recognition access was denied."
             case .recognizerUnavailable: "Speech recognition is not available for this language."
+            case .onDeviceSpeechUnavailable: "On-device speech recognition is not available on this device. Choose a cloud speech service in Voice input, or add a Soniox key."
             }
         }
     }
@@ -25,6 +26,11 @@ final class SpeechPipeline {
 
     /// Seconds without a transcript change that end an utterance.
     var endpointSilence: TimeInterval = 0.7
+
+    /// When true, recognition must run on-device (set for on-device action sessions so no
+    /// audio leaves the phone) and `start()` fails where the recognizer cannot do that.
+    /// When false, on-device recognition is still used whenever the recognizer supports it.
+    var requiresOnDeviceRecognition = false
 
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let lock = NSLock()
@@ -50,6 +56,9 @@ final class SpeechPipeline {
     func start() throws {
         guard !running else { return }
         guard let recognizer, recognizer.isAvailable else { throw Failure.recognizerUnavailable }
+        guard !requiresOnDeviceRecognition || recognizer.supportsOnDeviceRecognition else {
+            throw Failure.onDeviceSpeechUnavailable
+        }
 
         running = true
         beginRecognition()

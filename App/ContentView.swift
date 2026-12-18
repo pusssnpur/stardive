@@ -185,7 +185,7 @@ struct ModelPickers: View {
                 ?? "Actions are decided on this iPhone — nothing about the screen leaves the phone. Expect plainer answers than the cloud models."
         }
         switch session.voiceChoice {
-        case .automatic: return "Automatic uses Soniox when a key is available, otherwise Apple Speech."
+        case .automatic: return "Automatic uses Soniox when a key is available, otherwise Apple Speech (on-device when supported)."
         case .apple: return "Apple Speech uses on-device recognition when available."
         case .soniox: return "Live transcription with your Soniox key."
         case .openRouter(let model):

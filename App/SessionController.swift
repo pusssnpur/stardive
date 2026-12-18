@@ -21,7 +21,7 @@ final class SessionController: ObservableObject {
         var description: String {
             switch self {
             case .microphoneDenied: "Microphone access was denied."
-            case .noModelKey: "Add an OpenRouter API key in Settings to start."
+            case .noModelKey: "Add an OpenRouter API key in Settings, or turn on Apple Intelligence to use the on-device model."
             case .missingKey(let provider): "Missing \(provider) API key. Add it in Settings or choose another model."
             case .onDeviceUnavailable(let message): message
             }
@@ -248,8 +248,21 @@ final class SessionController: ObservableObject {
             secondary = actionChoice == .automatic ? routed(ActionPreset.terra.rawValue) : nil
         } else {
             guard actionChoice == .automatic else { throw Failure.missingKey("OpenRouter") }
-            primary = SecretStore.get(.cerebras).map { RetryingActionModel(logged(.inkling(apiKey: $0))) }
-            secondary = SecretStore.get(.gmi).map { logged(.terra(apiKey: $0)) }
+            if let cerebras = SecretStore.get(.cerebras) {
+                primary = RetryingActionModel(logged(.inkling(apiKey: cerebras)))
+                secondary = SecretStore.get(.gmi).map { logged(.terra(apiKey: $0)) }
+            } else if let gmi = SecretStore.get(.gmi) {
+                primary = nil
+                secondary = logged(.terra(apiKey: gmi))
+            } else if OnDeviceActionModel.unavailableMessage == nil {
+                // No cloud key saved: Automatic runs on this iPhone instead of failing,
+                // so a fresh install with Apple Intelligence on works with no key at all.
+                primary = RetryingActionModel(logged(OnDeviceActionModel()))
+                secondary = nil
+            } else {
+                primary = nil
+                secondary = nil
+            }
         }
         switch (primary, secondary) {
         case let (primary?, secondary?): return FallbackActionModel(primary: primary, secondary: secondary)
@@ -281,15 +294,20 @@ final class SessionController: ObservableObject {
 
     private func prepareSpeech() throws {
         switch voiceChoice {
-        case .automatic, .soniox:
-            if let key = SecretStore.get(.soniox) {
+        case .automatic:
+            // On-device actions stay fully offline by default: Automatic voice uses Apple
+            // on-device speech (forced in startListening) rather than the Soniox cloud,
+            // even when a Soniox key is saved. An explicit Soniox choice still uses Soniox.
+            if actionChoice != .onDevice, let key = SecretStore.get(.soniox) {
                 recognizer = SonioxSpeechRecognizer(apiKey: key)
                 speechName = "soniox"
-            } else if voiceChoice == .soniox {
-                throw Failure.missingKey("Soniox")
             } else {
                 speechName = "apple"
             }
+        case .soniox:
+            guard let key = SecretStore.get(.soniox) else { throw Failure.missingKey("Soniox") }
+            recognizer = SonioxSpeechRecognizer(apiKey: key)
+            speechName = "soniox"
         case .apple:
             speechName = "apple"
         case .openRouter(let model):
@@ -304,6 +322,7 @@ final class SessionController: ObservableObject {
             try await SpeechPipeline.requestPermissions()
             try Task.checkCancellation()
             let appleSpeech = SpeechPipeline()
+            appleSpeech.requiresOnDeviceRecognition = actionChoice == .onDevice
             self.appleSpeech = appleSpeech
             appleSpeech.onPartial = { [weak self, weak appleSpeech] text in
                 Task { @MainActor in

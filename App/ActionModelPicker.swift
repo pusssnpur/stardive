@@ -59,7 +59,7 @@ struct ActionModelPicker: View {
                     Image(systemName: "sparkles").foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Automatic").font(.body.weight(.medium))
-                        Text("DeepSeek first, then GPT if needed")
+                        Text("DeepSeek first, GPT if needed, on-device with no key")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

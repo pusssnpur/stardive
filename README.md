@@ -147,6 +147,8 @@ The picker refreshes OpenRouter's public catalog when opened. Pull down to refre
 1. Check **Settings → On-Device Model** on the phone: it shows whether this iPhone can run the model. If it says Apple Intelligence is off, turn it on under iOS **Settings → Apple Intelligence & Siri**; if the model is still downloading, wait for the download to finish.
 2. Choose **On-device** in the Actions picker (or **Use On-Device for Actions** in Settings), then tap **Talk** as usual. No API key, server or network connection is needed, and no screenshot is sent anywhere.
 
+No key is needed: **Automatic** falls back to the on-device model when no cloud key is saved, and with On-device actions the Automatic voice choice uses Apple on-device speech recognition (where the device and language support it; it fails with a clear message where they don't), so a session runs fully offline — only the runner pairing on the same phone is involved. Explicitly choosing a cloud voice service still uses that service and its key.
+
 Expect trade-offs. The on-device model is text-only, so it decides from the numbered element list rather than a screenshot: indexed taps (`tap 12`) work as usual, but point taps are limited to coordinates copied from listed elements, and an "unlabelled key" cannot be identified. It is also a much smaller model than the cloud presets, so answers are plainer and sometimes need the one automatic retry. **Automatic** and the cloud presets are unchanged; voice input is also unchanged (Apple Speech or Soniox still work, OpenRouter speech still needs its key). If the on-device model is unavailable, Talk reports why instead of starting a session that fails mid-task.
 
 ### Combined LiveContainer + SideStore bundle (free-account app limit)
