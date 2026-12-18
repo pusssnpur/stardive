@@ -15,7 +15,7 @@ struct CommandAudio {
         pending.append(chunk)
         while pending.count >= Self.frameSize {
             let frame = pending.prefix(Self.frameSize)
-            let energy = frame.withUnsafeBytes { bytes -> Double in
+            let energy = frame.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Double in
                 var total = 0.0
                 for i in stride(from: 0, to: bytes.count, by: 2) {
                     let value = Double(bytes.loadUnaligned(fromByteOffset: i, as: Int16.self))
