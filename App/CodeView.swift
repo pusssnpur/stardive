@@ -181,7 +181,7 @@ final class CodeController: ObservableObject {
                 system = Self.model3DPrompt(spec: spec)
             }
             guard !Task.isCancelled else {
-                self.finish(assistant)
+                self.finish(assistant.id)
                 return
             }
             var conversation: [LocalLLM.Message] = [LocalLLM.Message(role: "system", content: system)]
@@ -206,7 +206,7 @@ final class CodeController: ObservableObject {
                 }
             }
             let finished = self.current.messages.first(where: { $0.id == assistant.id })?.text ?? ""
-            self.finish(assistant)
+            self.finish(assistant.id)
             if is3D, !Task.isCancelled, let code = scultaCode(from: finished) {
                 self.renderModel(code: code, view: "quad", showSheet: true)
             }
