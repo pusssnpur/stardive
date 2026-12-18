@@ -1,0 +1,61 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build Stardive without signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Stardive.xcodeproj \
+            -scheme Stardive \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            STARDIVE_BUNDLE_PREFIX=com.pusssnpur \
+            build | tee build.log
+
+      - name: Package the unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Stardive.app Payload/
+          zip -qry Stardive-unsigned.ipa Payload
+          ls -l Stardive-unsigned.ipa
+
+      - name: Upload the unsigned IPA
+        uses: actions/upload-artifact@v5
+        with:
+          name: Stardive-unsigned-ipa
+          path: Stardive-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore

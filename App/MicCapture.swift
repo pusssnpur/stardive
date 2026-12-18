@@ -39,7 +39,7 @@ final class MicCapture {
             }
             let tap = Tap(output: output, sampleRate: format.sampleRate)
             let size: AVAudioFrameCount = if case .native = output { 1024 } else { 2048 }
-            try input.installAudioTap(onBus: 0, bufferSize: size, format: format) { [weak self] buffer, _ in
+            input.installTap(onBus: 0, bufferSize: size, format: format) { [weak self] buffer, _ in
                 guard let self, let level = tap.receive(buffer) else { return }
                 self.lock.withLock {
                     self.buffers += 1
@@ -81,19 +81,32 @@ final class MicCapture {
             }
         }
 
-        func receive(_ buffer: AVReadOnlyAudioPCMBuffer) -> Float? {
-            guard buffer.frameLength > 0, case .float(let channel) = buffer.channelData(0) else { return nil }
-            return channel.withUnsafeBufferPointer { samples in
-                var sum: Float = 0
-                for sample in samples { sum += sample * sample }
-                switch output {
-                case .pcm16(let send):
-                    if let data = converter?.convert(samples) { send(data) }
-                case .native(let send): send(AVAudioPCMBuffer(copying: buffer))
-                case .meterOnly: break
-                }
-                return min(1, (sum / Float(samples.count)).squareRoot() * 8)
+        func receive(_ buffer: AVAudioPCMBuffer) -> Float? {
+            let count = Int(buffer.frameLength)
+            guard count > 0, let channel = buffer.floatChannelData?[0] else { return nil }
+            let samples = UnsafeBufferPointer(start: channel, count: count)
+            var sum: Float = 0
+            for sample in samples { sum += sample * sample }
+            switch output {
+            case .pcm16(let send):
+                if let data = converter?.convert(samples) { send(data) }
+            case .native(let send):
+                if let copy = Self.copy(of: buffer) { send(copy) }
+            case .meterOnly: break
             }
+            return min(1, (sum / Float(count)).squareRoot() * 8)
+        }
+
+        // The tap reuses its buffer after the callback, so the speech request gets its own copy.
+        private static func copy(of buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+            guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
+            copy.frameLength = buffer.frameLength
+            guard let source = buffer.floatChannelData, let target = copy.floatChannelData else { return nil }
+            let count = Int(buffer.frameLength)
+            for channel in 0..<Int(buffer.format.channelCount) {
+                target[channel].update(from: source[channel], count: count)
+            }
+            return copy
         }
     }
 }

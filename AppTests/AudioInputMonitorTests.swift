@@ -96,7 +96,7 @@ final class AudioInputMonitorTests: XCTestCase {
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)))
             buffer.frameLength = buffer.frameCapacity
             buffer.floatChannelData![0].update(repeating: 0.0625, count: rate)
-            let input = AVReadOnlyAudioPCMBuffer(copying: buffer)
+            let input = buffer
             let count = Count()
             let tap = MicCapture.Tap(output: .pcm16 { data in bytes.withLock { count.value += data.count } },
                                      sampleRate: Double(rate))

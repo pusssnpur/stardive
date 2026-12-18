@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct StardiveApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var session = SessionController.shared
 
     init() {
@@ -13,7 +14,7 @@ struct StardiveApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
                 .environmentObject(session)
                 .preferredColorScheme(.dark)
         }
@@ -41,6 +42,36 @@ struct StardiveShortcuts: AppShortcutsProvider {
             phrases: ["Start \(.applicationName)"],
             shortTitle: "Start Stardive",
             systemImageName: "waveform"
+        )
+        AppShortcut(
+            intent: RunStardiveTaskIntent(),
+            phrases: ["Run a task in \(.applicationName)"],
+            shortTitle: "Run Stardive Task",
+            systemImageName: "hand.tap"
+        )
+        AppShortcut(
+            intent: OpenAppIntent(),
+            phrases: ["Open an app with \(.applicationName)"],
+            shortTitle: "Open App",
+            systemImageName: "arrow.up.forward.app"
+        )
+        AppShortcut(
+            intent: PressButtonIntent(),
+            phrases: ["Press a button with \(.applicationName)"],
+            shortTitle: "Press Button",
+            systemImageName: "button.programmable"
+        )
+        AppShortcut(
+            intent: SendChatMessageIntent(),
+            phrases: ["Send a chat message with \(.applicationName)"],
+            shortTitle: "Send Chat Message",
+            systemImageName: "message"
+        )
+        AppShortcut(
+            intent: SendSnapIntent(),
+            phrases: ["Send a snap with \(.applicationName)"],
+            shortTitle: "Send Snap",
+            systemImageName: "camera"
         )
     }
 }

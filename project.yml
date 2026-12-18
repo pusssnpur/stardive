@@ -14,6 +14,9 @@ packages:
     path: Core/AgentLoop
   SonioxSpeech:
     path: Core/SonioxSpeech
+  LlamaSwift:
+    url: https://github.com/mattt/llama.swift
+    exactVersion: "3.0.0"
 # The signing team and the bundle prefix come from Config/Local.xcconfig, which is not tracked.
 configFiles:
   Debug: Config/Stardive.xcconfig
@@ -28,7 +31,13 @@ targets:
   Stardive:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources:
+      - path: App
+        excludes:
+          - Sculta
+      - path: App/Sculta
+        buildPhase: resources
+      - path: Shared
     dependencies:
       - target: StardiveWidgets
       - package: StardiveProtocol
@@ -36,6 +45,10 @@ targets:
       - package: ActionModels
       - package: AgentLoop
       - package: SonioxSpeech
+      - package: LlamaSwift
+        product: LlamaSwift
+    entitlements:
+      path: App/Stardive.entitlements
     info:
       path: App/Info.plist
       properties:

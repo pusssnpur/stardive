@@ -54,6 +54,7 @@ Stardive is a voice agent that runs on your iPhone. Tell it what you want to do 
 - **A countdown before anything risky.** Sending, posting, paying and deleting wait three seconds, with Cancel in the island.
 - **Dynamic Island.** What it heard, what it's doing, and a Stop button.
 - **No Stardive account.** Your provider keys stay in the iPhone Keychain.
+- **On-device optional.** Point **Actions** at Apple's on-device model instead of OpenRouter — inference runs on the iPhone itself, with no key, no charges and no network.
 
 ## Getting started
 
@@ -73,7 +74,7 @@ To build and sign Stardive yourself, you need:
 - **A Mac with Xcode 27,** signed in with your Apple ID under Xcode → Settings → Accounts.
 - **An iPhone on iOS 27** with Developer Mode on (Settings → Privacy & Security → Developer Mode), connected by cable, unlocked and trusting the Mac. Open Xcode → Window → Devices and Simulators once so Xcode prepares it for development.
 - **[XcodeGen](https://github.com/yonaskolb/XcodeGen) and `iproxy`:** `brew install xcodegen libusbmuxd`. The scripts use the Python 3 that comes with Xcode, with no extra packages.
-- **An [OpenRouter key](https://openrouter.ai/settings/keys)** for actions and optionally voice input. A [Soniox key](https://console.soniox.com/) is optional. Provider charges apply.
+- **An [OpenRouter key](https://openrouter.ai/settings/keys)** for actions and optionally voice input — or the on-device model instead (see [On-device](#on-device), needs a phone that supports Apple Intelligence). A [Soniox key](https://console.soniox.com/) is optional. Provider charges apply.
 
 Then:
 
@@ -139,6 +140,15 @@ The picker refreshes OpenRouter's public catalog when opened. Pull down to refre
 
 **Routing** tells OpenRouter which endpoint to prefer for the selected model: **Fastest response** (lowest latency, the default), **Fastest generation** (highest token throughput), or **Cheapest** (lowest price). OpenRouter can try other providers of the same model. Only Automatic switches models on failure.
 
+### On-device
+
+**Actions** can run on Apple's on-device model (the Foundation Models framework), entirely on this iPhone:
+
+1. Check **Settings → On-Device Model** on the phone: it shows whether this iPhone can run the model. If it says Apple Intelligence is off, turn it on under iOS **Settings → Apple Intelligence & Siri**; if the model is still downloading, wait for the download to finish.
+2. Choose **On-device** in the Actions picker (or **Use On-Device for Actions** in Settings), then tap **Talk** as usual. No API key, server or network connection is needed, and no screenshot is sent anywhere.
+
+Expect trade-offs. The on-device model is text-only, so it decides from the numbered element list rather than a screenshot: indexed taps (`tap 12`) work as usual, but point taps are limited to coordinates copied from listed elements, and an "unlabelled key" cannot be identified. It is also a much smaller model than the cloud presets, so answers are plainer and sometimes need the one automatic retry. **Automatic** and the cloud presets are unchanged; voice input is also unchanged (Apple Speech or Soniox still work, OpenRouter speech still needs its key). If the on-device model is unavailable, Talk reports why instead of starting a session that fails mid-task.
+
 | Voice input | When Stardive gets the words |
 |---|---|
 | Automatic | Streams through Soniox when its key is present, otherwise uses Apple Speech. |
@@ -167,7 +177,7 @@ Each package has its own tests, which run on the Mac without a phone: `cd Core/A
 ## Privacy and safety
 
 - **A model decides the taps.** It can do anything you can do by touching the phone, it makes mistakes, and text on screen can mislead it. The countdown is a check on control names, not a guarantee. Don't leave it unattended.
-- **What leaves the phone:** the selected speech service receives your audio (Soniox, Apple when not on-device, or the transcription provider through OpenRouter). The action model receives the transcript, a screenshot and on-screen text. There is no Stardive server.
+- **What leaves the phone:** the selected speech service receives your audio (Soniox, Apple when not on-device, or the transcription provider through OpenRouter). The action model receives the transcript, a screenshot and on-screen text. There is no Stardive server. With **On-device** selected for Actions, the model runs on the iPhone itself: the transcript and element list never leave the phone, and no screenshot is sent anywhere (voice input still follows the Voice input choice above).
 - **The runner** gives full control of the phone to whoever holds a paired key. Approve only the pairing requests you started.
 
 ## Known limits

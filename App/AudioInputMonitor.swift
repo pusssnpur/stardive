@@ -4,6 +4,11 @@ import AVFoundation
 /// connection open, so network failures alone can't tell us when the mic is gone.
 @MainActor
 final class AudioInputMonitor {
+    // iOS 27 adds dedicated deactivation and resumption notifications. On iOS 26 and earlier
+    // the interruption notification carries the same information.
+    enum DeactivationSource { case app, system }
+    enum ResumptionRecommendation { case shouldResume, shouldNotResume }
+
     private let center: NotificationCenter
     private var observers: [NSObjectProtocol] = []
     private let pause: () -> Void
@@ -23,13 +28,19 @@ final class AudioInputMonitor {
         self.pause = pause
         self.resume = resume
         self.fail = fail
-        observe(AVAudioSession.didBecomeInactiveNotification) { monitor, notification in
-            guard let context = notification.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext else { return }
-            monitor.deactivated(by: context.source)
-        }
-        observe(AVAudioSession.resumptionRecommendationNotification) { monitor, notification in
-            guard let context = notification.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext else { return }
-            monitor.resumption(context.recommendation)
+        observe(AVAudioSession.interruptionNotification) { monitor, notification in
+            guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            switch type {
+            case .began:
+                monitor.deactivated(by: .system)
+            case .ended:
+                let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
+                monitor.resumption(options.contains(.shouldResume) ? .shouldResume : .shouldNotResume)
+            @unknown default:
+                break
+            }
         }
         observe(AVAudioSession.routeChangeNotification) { monitor, notification in
             guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else { return }
@@ -46,14 +57,14 @@ final class AudioInputMonitor {
         observe(AVAudioSession.mediaServicesWereResetNotification) { monitor, _ in monitor.recover() }
     }
 
-    func deactivated(by source: AVAudioSession.DeactivationSource) {
+    func deactivated(by source: DeactivationSource) {
         // Replacing our own tap deactivates the session too. Only the system can interrupt it.
         guard source == .system, !interrupted, !observers.isEmpty else { return }
         interrupted = true
         suspend()
     }
 
-    func resumption(_ recommendation: AVAudioSession.ResumptionRecommendation) {
+    func resumption(_ recommendation: ResumptionRecommendation) {
         guard interrupted, !observers.isEmpty else { return }
         interrupted = false
         if recommendation == .shouldResume {

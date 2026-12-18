@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sculta</title>
+</head>
+<body>
+<script src="sculta-engine.js"></script>
+<script>
+(function () {
+  let enginePromise = null;
+
+  function toBase64(bytes) {
+    let out = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(out);
+  }
+
+  window.scultaLoad = async function (b64) {
+    if (enginePromise) return "ok";
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    enginePromise = window.Sculta.loadSculta(bytes);
+    await enginePromise;
+    return "ok";
+  };
+
+  window.scultaSpec = async function () {
+    const engine = await enginePromise;
+    return engine.spec();
+  };
+
+  window.scultaRun = async function (code, view, size) {
+    try {
+      const engine = await enginePromise;
+      const session = engine.createSession();
+      try {
+        const obs = session.eval(code, { strict: true });
+        if (!obs.ok) {
+          const message = obs.error || obs.text || "The model could not be built.";
+          return JSON.stringify({ ok: false, error: String(message) });
+        }
+        const png = session.exportScenePngBytes(size, view);
+        let glb = null;
+        try { glb = toBase64(session.exportSceneBytes("glb")); } catch (e) {}
+        return JSON.stringify({
+          ok: true,
+          text: obs.text || "",
+          png: toBase64(png),
+          glb: glb
+        });
+      } finally {
+        session.free();
+      }
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      return JSON.stringify({ ok: false, error: message });
+    }
+  };
+})();
+</script>
+</body>
+</html>

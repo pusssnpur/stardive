@@ -26,11 +26,18 @@ extension OpenRouterRouting {
 
 enum ActionChoice: Equatable, RawRepresentable {
     case automatic
+    /// Apple's on-device model (Foundation Models); runs entirely on this iPhone and needs
+    /// no payload, since there is exactly one such model.
+    case onDevice
+    /// A small GGUF model run on this iPhone with llama.cpp; works without Apple Intelligence.
+    case localAI
     case model(String)
 
     init?(rawValue: String) {
         switch rawValue {
         case "automatic": self = .automatic
+        case "onDevice": self = .onDevice
+        case "localAI": self = .localAI
         case "deepSeek": self = .model(ActionPreset.deepSeek.rawValue)
         case "terra": self = .model(ActionPreset.terra.rawValue)
         case "gemini": self = .model(ActionPreset.gemini.rawValue)
@@ -44,6 +51,8 @@ enum ActionChoice: Equatable, RawRepresentable {
     var rawValue: String {
         switch self {
         case .automatic: "automatic"
+        case .onDevice: "onDevice"
+        case .localAI: "localAI"
         case .model(let id): id
         }
     }

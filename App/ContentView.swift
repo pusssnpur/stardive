@@ -3,7 +3,9 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var session: SessionController
+    @ObservedObject private var routines = RoutineStore.shared
     @State private var showingSettings = false
+    @State private var showingLocalModel = !UserDefaults.standard.bool(forKey: "localModelChosen")
 
     var body: some View {
         VStack(spacing: 24) {
@@ -36,6 +38,19 @@ struct ContentView: View {
                     ModelPickers()
                         .disabled(!session.canConfigure)
 
+                    ForEach(routines.routines) { routine in
+                        Button {
+                            Task { await session.runTask(routine.instruction) }
+                        } label: {
+                            Label(routine.name, systemImage: "play.circle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!session.canConfigure)
+                    }
+
                     ForEach(Array(session.utterances.enumerated()), id: \.offset) { _, text in
                         Text(text)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,6 +65,10 @@ struct ContentView: View {
                     }
                 }
                 .padding(.horizontal, 20)
+            }
+            .sheet(isPresented: $showingLocalModel) {
+                LocalModelPicker(category: .vision)
+                    .disabled(!session.canConfigure)
             }
 
             if !session.problem.isEmpty {
@@ -99,10 +118,13 @@ struct ContentView: View {
 struct ModelPickers: View {
     @EnvironmentObject private var session: SessionController
     @State private var showingActions = false
+    @State private var showingLocalModel = false
 
     private var actionTitle: String {
         switch session.actionChoice {
         case .automatic: "Automatic"
+        case .onDevice: "On-device"
+        case .localAI: "Local AI"
         case .model(let id): session.actionCatalog.model(id).name
         }
     }
@@ -136,6 +158,30 @@ struct ModelPickers: View {
                 }
                 .onChange(of: session.canConfigure) { _, idle in
                     if !idle { showingActions = false }
+                }
+                Divider()
+                Button {
+                    showingLocalModel = true
+                } label: {
+                    HStack {
+                        Label("Local model", systemImage: "cpu")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(LocalActionModel.selectedOption.name)
+                            .lineLimit(1)
+                            .foregroundStyle(.tint)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.trailing, 8)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("local-model")
+                .sheet(isPresented: $showingLocalModel) {
+                    LocalModelPicker(category: .vision)
                 }
                 Divider()
                 LabeledContent {
@@ -179,6 +225,14 @@ struct ModelPickers: View {
 
     private var hint: String {
         if session.isRunning { return "Stop the session to change models." }
+        if session.actionChoice == .onDevice {
+            return OnDeviceActionModel.unavailableMessage
+                ?? "Actions are decided on this iPhone — nothing about the screen leaves the phone. Expect plainer answers than the cloud models."
+        }
+        if session.actionChoice == .localAI {
+            return LocalActionModel.unavailableMessage
+                ?? "Actions are decided on this iPhone with a local model — nothing about the screen leaves the phone. Expect plainer answers than the cloud models."
+        }
         switch session.voiceChoice {
         case .automatic: return "Automatic uses Soniox when a key is available, otherwise Apple Speech."
         case .apple: return "Apple Speech uses on-device recognition when available."

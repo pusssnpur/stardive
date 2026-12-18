@@ -16,12 +16,14 @@ final class SessionController: ObservableObject {
         case microphoneDenied
         case noModelKey
         case missingKey(String)
+        case onDeviceUnavailable(String)
 
         var description: String {
             switch self {
             case .microphoneDenied: "Microphone access was denied."
             case .noModelKey: "Add an OpenRouter API key in Settings to start."
             case .missingKey(let provider): "Missing \(provider) API key. Add it in Settings or choose another model."
+            case .onDeviceUnavailable(let message): message
             }
         }
     }
@@ -48,6 +50,8 @@ final class SessionController: ObservableObject {
     @Published private(set) var utterances: [String] = []
     @Published private(set) var problem = ""
     @Published private(set) var level: Float = 0
+    @Published private(set) var isRecordingSlot = false
+    @Published private(set) var recordedSnapshotCount = 0
 
     private let mic = MicCapture()
     private var appleSpeech: SpeechPipeline?
@@ -64,6 +68,9 @@ final class SessionController: ObservableObject {
     private var startedAt: Date?
     private var modelName = ""
     private var lastTask: TaskMetrics?
+    private var completedTasks = 0
+    private var recordingTask: Task<Void, Never>?
+    private var recordingSnapshots: [SlotSnapshot] = []
     private var log = SessionLog()
 
     private init() {
@@ -221,25 +228,39 @@ final class SessionController: ObservableObject {
 
     // MARK: - Parts
 
-    /// Only Automatic may send a request to a different model after a failure.
+    /// Only Automatic may send a request to a different model after a failure. An on-device
+    /// choice is strict: it never falls back to a cloud provider, so an on-device session
+    /// sends nothing about the screen off the phone for actions.
     private func makeModel() throws -> any ActionModel {
         let log = log
-        func logged(_ model: ChatCompletionsActionModel) -> LoggedActionModel {
+        func logged(_ model: any ActionModel) -> LoggedActionModel {
             LoggedActionModel(model: model, log: log)
+        }
+        if actionChoice == .onDevice {
+            if let message = OnDeviceActionModel.unavailableMessage {
+                throw Failure.onDeviceUnavailable(message)
+            }
+            return RetryingActionModel(logged(OnDeviceActionModel()))
+        }
+        if actionChoice == .localAI {
+            if let message = LocalActionModel.unavailableMessage {
+                throw Failure.onDeviceUnavailable(message)
+            }
+            return RetryingActionModel(logged(LocalActionModel()))
         }
         let primary: (any ActionModel)?
         let secondary: (any ActionModel)?
         if let openRouter = SecretStore.get(.openrouter) {
             func routed(_ id: String) -> LoggedActionModel {
-                logged(.openRouterModel(id: id, apiKey: openRouter, routing: routing))
+                logged(ChatCompletionsActionModel.openRouterModel(id: id, apiKey: openRouter, routing: routing))
             }
             let id = actionChoice == .automatic ? ActionPreset.deepSeek.rawValue : actionChoice.rawValue
             primary = RetryingActionModel(routed(id))
             secondary = actionChoice == .automatic ? routed(ActionPreset.terra.rawValue) : nil
         } else {
             guard actionChoice == .automatic else { throw Failure.missingKey("OpenRouter") }
-            primary = SecretStore.get(.cerebras).map { RetryingActionModel(logged(.inkling(apiKey: $0))) }
-            secondary = SecretStore.get(.gmi).map { logged(.terra(apiKey: $0)) }
+            primary = SecretStore.get(.cerebras).map { RetryingActionModel(logged(ChatCompletionsActionModel.inkling(apiKey: $0))) }
+            secondary = SecretStore.get(.gmi).map { logged(ChatCompletionsActionModel.terra(apiKey: $0)) }
         }
         switch (primary, secondary) {
         case let (primary?, secondary?): return FallbackActionModel(primary: primary, secondary: secondary)
@@ -333,6 +354,7 @@ final class SessionController: ObservableObject {
             for await metrics in loop.metrics {
                 guard !Task.isCancelled else { break }
                 self?.lastTask = metrics
+                self?.completedTasks += 1
                 let early = metrics.startedEarlyBy > 0
                     ? String(format: ", started %.2f s before the sentence ended (%d early calls)", metrics.startedEarlyBy, metrics.earlyModelCalls)
                     : ""
@@ -357,6 +379,147 @@ final class SessionController: ObservableObject {
             log.add("speech failed: \(reason)")
             problem = reason
             await stop()
+        }
+    }
+
+    /// Runs one task from Shortcuts or Siri without voice, then stops the session. The
+    /// microphone runs only to keep the app alive in the background.
+    func runTask(_ instruction: String) async {
+        let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        await start(listening: false)
+        guard isRunning, loop != nil else { return }
+        let before = completedTasks
+        await inject(utterance: trimmed)
+        let deadline = ContinuousClock.now + .seconds(180)
+        while completedTasks == before, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        await stop()
+    }
+
+    /// Runs one saved action slot: the steps the user mapped themselves, without the AI model.
+    func runSlot(_ slot: ActionSlot) async {
+        guard canConfigure, !slot.steps.isEmpty else { return }
+        await start(listening: false)
+        guard isRunning, let phone else {
+            await stop()
+            return
+        }
+        do {
+            for step in slot.steps {
+                try Task.checkCancellation()
+                show(.acting, step.kind.title, heard: slot.name)
+                try await performSlotStep(step, phone: phone)
+            }
+            show(.done, "Done", heard: slot.name)
+        } catch {
+            problem = "Slot failed: \(describe(error))"
+        }
+        await stop()
+    }
+
+    // MARK: - Slot recording
+
+    /// Starts watching the screen while the user does the steps in the apps.
+    /// The session runs with the microphone only to stay alive in the background.
+    func startSlotRecording() async {
+        guard canConfigure else { return }
+        recordedSnapshotCount = 0
+        recordingSnapshots = []
+        await start(listening: false)
+        guard isRunning, let phone else {
+            await stop()
+            return
+        }
+        let ownBundle = Bundle.main.bundleIdentifier ?? ""
+        isRecordingSlot = true
+        recordingTask = Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(300)
+            while !Task.isCancelled, ContinuousClock.now < deadline {
+                let stillRecording = await MainActor.run { self?.isRecordingSlot == true && self?.isRunning == true }
+                if !stillRecording { break }
+                do {
+                    let seen = try await phone.observe(includeImage: false)
+                    if !ownBundle.isEmpty, seen.appBundleID == ownBundle {
+                        // The user is in Stardive, for example to stop the recording.
+                    } else {
+                        let snapshot = SlotSnapshot(
+                            app: seen.appBundleID,
+                            items: seen.elements.map {
+                                SlotSnapshot.Item(
+                                    label: $0.label, kind: $0.kind,
+                                    x: $0.x, y: $0.y, width: $0.width, height: $0.height
+                                )
+                            },
+                            keyboard: seen.keyboardVisible,
+                            time: Date()
+                        )
+                        await MainActor.run {
+                            guard let self, self.isRecordingSlot else { return }
+                            if let previous = self.recordingSnapshots.last, !SlotBuilder.isDifferent(previous, snapshot) { return }
+                            self.recordingSnapshots.append(snapshot)
+                            self.recordedSnapshotCount = self.recordingSnapshots.count
+                        }
+                    }
+                } catch {
+                    // A failed screen read does not stop the recording.
+                }
+                try? await Task.sleep(for: .milliseconds(900))
+            }
+        }
+    }
+
+    /// Stops watching the screen, stops the session and returns the slot built from the recording.
+    func stopSlotRecording() async -> ActionSlot {
+        isRecordingSlot = false
+        recordingTask?.cancel()
+        recordingTask = nil
+        let snapshots = recordingSnapshots
+        recordingSnapshots = []
+        await stop()
+        let steps = SlotBuilder.steps(from: snapshots)
+        return ActionSlot(name: "Recorded Slot", steps: steps)
+    }
+
+    private func performSlotStep(_ step: ActionSlotStep, phone: RunnerClient) async throws {
+        let empty = Observation(jpeg: nil, width: 0, height: 0, elements: [])
+        switch step.kind {
+        case .openApp:
+            try await phone.perform(.open(app: step.text), decidedFrom: empty)
+        case .tapLabel:
+            let observation = try await phone.observe(includeImage: false)
+            let needle = step.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard let element = observation.elements.first(where: {
+                $0.label.lowercased().contains(needle) || $0.identifier.lowercased().contains(needle)
+            }) else {
+                throw SlotFailure.elementNotFound(step.text)
+            }
+            try await phone.perform(.tap(element: element.index), decidedFrom: observation)
+        case .tapPoint:
+            let observation = try await phone.observe(includeImage: false)
+            try await phone.perform(.tapPoint(x: step.x, y: step.y), decidedFrom: observation)
+        case .typeText:
+            try await phone.perform(.type(text: step.text), decidedFrom: empty)
+        case .enter:
+            try await phone.perform(.enter, decidedFrom: empty)
+        case .swipeUp:
+            let observation = try await phone.observe(includeImage: false)
+            try await phone.perform(.swipe(.up), decidedFrom: observation)
+        case .swipeDown:
+            let observation = try await phone.observe(includeImage: false)
+            try await phone.perform(.swipe(.down), decidedFrom: observation)
+        case .swipeLeft:
+            let observation = try await phone.observe(includeImage: false)
+            try await phone.perform(.swipe(.left), decidedFrom: observation)
+        case .swipeRight:
+            let observation = try await phone.observe(includeImage: false)
+            try await phone.perform(.swipe(.right), decidedFrom: observation)
+        case .home:
+            try await phone.perform(.home, decidedFrom: empty)
+        case .wait:
+            let seconds = max(0, min(Double(step.text) ?? 1, 60))
+            try await Task.sleep(for: .seconds(seconds))
         }
     }
 
@@ -416,6 +579,16 @@ final class SessionController: ObservableObject {
         (error as? LocalizedError)?.errorDescription ?? "\(error)"
     }
 
+    private enum SlotFailure: LocalizedError {
+        case elementNotFound(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .elementNotFound(let label): "No element labelled \"\(label)\" on the screen."
+            }
+        }
+    }
+
     // MARK: - Status
 
     /// A snapshot for the debug server and for tests.
@@ -431,6 +604,8 @@ final class SessionController: ObservableObject {
             "audio_buffers": audio.buffers,
             "audio_level": audio.level,
             "model": modelName,
+            "action_choice": actionChoice.rawValue,
+            "on_device_available": OnDeviceActionModel.unavailableMessage == nil,
             "speech": speechName,
             "island_showing": island.isShowing,
             "island_updates": island.updatesSent,

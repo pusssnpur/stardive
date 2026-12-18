@@ -70,8 +70,46 @@ struct ActionModelPicker: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("automatic")
+
+            Button { choose(.onDevice) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "iphone").foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("On-device").font(.body.weight(.medium))
+                        Text(OnDeviceActionModel.unavailableMessage ?? "Apple Intelligence model on this iPhone · no key, works offline")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    if session.actionChoice == .onDevice { checkmark }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("on-device")
+
+            Button { choose(.localAI) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "cpu").foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Local AI").font(.body.weight(.medium))
+                        Text(LocalActionModel.unavailableMessage ?? "llama.cpp model on this iPhone · no Apple Intelligence, works offline")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    if session.actionChoice == .localAI { checkmark }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("local-ai")
         } footer: {
-            Text("OpenRouter base prices per 1M tokens. Images and provider rates can change the total.")
+            Text("OpenRouter base prices per 1M tokens. Images and provider rates can change the total. On-device runs on this iPhone instead — no key or charges, but text-only and less accurate.")
         }
     }
 
