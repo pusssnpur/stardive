@@ -14,6 +14,9 @@ packages:
     path: Core/AgentLoop
   SonioxSpeech:
     path: Core/SonioxSpeech
+  llama.swift.cpp:
+    url: https://github.com/ggerganov/llama.swift.cpp
+    from: "0.1.0"
 # The signing team and the bundle prefix come from Config/Local.xcconfig, which is not tracked.
 configFiles:
   Debug: Config/Stardive.xcconfig
@@ -36,6 +39,7 @@ targets:
       - package: ActionModels
       - package: AgentLoop
       - package: SonioxSpeech
+      - package: llama.swift.cpp
     info:
       path: App/Info.plist
       properties:

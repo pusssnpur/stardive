@@ -364,9 +364,9 @@ private struct LocalModelsSection: View {
             Text("Local Models (Chat)")
         } footer: {
             Text("Downloaded models run entirely on this iPhone — no key, no server, no network. " +
-                 "The inference backend for downloaded files isn't wired yet: add llama.cpp or mlx-swift " +
-                 "to Core/ActionModels/Package.swift and implement LocalWeightsEngine, or keep using " +
-                 "Apple's on-device model. Large models (several GB) may not fit on this phone's RAM.")
+                 "Select a downloaded .gguf file to use it for chat via the llama.cpp engine. " +
+                 "Large models (several GB) may not fit on this phone's RAM. Keep using Apple's " +
+                 "on-device model by selecting 'Use Apple on-device model instead' above.")
         }
     }
 

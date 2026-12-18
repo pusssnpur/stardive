@@ -163,7 +163,9 @@ Instead of Apple's model, you can download your own open-weights model (`.gguf` 
 2. The file lands in the app's Documents folder. Tap it to select it as the chat model.
 3. Open **Chat** and message it. Nothing leaves the phone; no key, no server, no network after download.
 
-**The inference backend for downloaded files isn't built yet.** `LocalWeightsEngine` in `Core/ActionModels` is a plug-in point: add `mlx-swift` or `llama.swift.cpp` to `Core/ActionModels/Package.swift`, implement `load(_:)` and `streamReply(to:history:)` against your downloaded file, and downloaded models will start answering. Until then, downloaded files are stored but can't generate text — fall back to the on-device model, which works with no setup.
+**Downloaded models use the llama.cpp engine** (`App/LlamaEngine.swift`) — no key, no server, no network after download. The `llama.swift.cpp` Swift package is already declared in `project.yml`; run `xcodegen generate` to fetch it, then build. Select a downloaded `.gguf` in Settings → Local Models and it becomes the chat model immediately.
+
+Large models (several GB) may not fit on this phone's RAM; start small (1–3B parameter quantized models).
 
 Large models (several GB) may not fit on this phone's RAM; start small (1–3B parameter quantized models).
 

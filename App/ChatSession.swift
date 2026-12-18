@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Uses Apple's on-device `LanguageModelSession` by default — no server, no API key,
 /// works offline once the Apple Intelligence model is on the device. A downloaded
-/// open-weights model can replace it via `useLocalModel(_:)`.
+/// `.gguf` model can replace it via `useLocalModel(_:)`, using the llama.cpp engine.
 @MainActor
 final class ChatSession: ObservableObject {
     @Published private(set) var messages: [ChatMessage] = []
@@ -17,10 +17,10 @@ final class ChatSession: ObservableObject {
     private var _engine: any ChatEngine = FoundationModelsChatEngine()
     var engine: any ChatEngine { _engine }
 
-    /// Load a downloaded open-weights model for this chat session. Throws if the engine
-    /// can't load the file (e.g. no real inference engine is wired yet).
+    /// Load a downloaded open-weights model for this chat session. Runs on llama.cpp
+    /// entirely on-device — no key, no server, no network.
     func useLocalModel(_ url: URL) async throws {
-        var engine = UnimplementedLocalWeightsEngine()
+        let engine = LlamaEngine()
         try await engine.load(url)
         _engine = LocalWeightsChatEngine(engine: engine)
         localModelName = url.lastPathComponent
