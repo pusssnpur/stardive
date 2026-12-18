@@ -168,7 +168,7 @@ python3 tools/make_combined_bundle.py \
 python3 -m http.server 8000 --directory dist/combined   # or upload dist/combined to a release
 ```
 
-Then add `<base-url>/apps.json` as a source in SideStore, install in slot order (see the `SLOT-PLAN.txt` the script writes), enable JIT for LiveContainer if your iOS version needs it, open the runner once after each reboot, and start Stardive. Run the script with `--check` to validate a set of IPAs and print the slot/App ID estimate without writing anything.
+Then add `<base-url>/apps.json` as a source in SideStore, install in slot order (see the `SLOT-PLAN.txt` the script writes), and enable JIT for LiveContainer if your iOS version needs it. After every reboot, remount the Developer Disk Image first (via Xcode, StikDebug or the iCTRL app — see `vendor/iCTRL/README.md` Step 2), then open the runner and start Stardive. The runner has no interface of its own — it opens, starts its server and moves to the background, and is controlled from its long-press notifications (pairing approval, access toggles, Stop Server). Run the script with `--check` to validate a set of IPAs and print the slot/App ID estimate without writing anything.
 
 As a LiveContainer guest, Stardive loses its Live Activity extension and locked-phone background reliability; the standalone apps are unaffected. If locked-phone sessions are non-negotiable, a paid developer account (which lifts the 3-app limit) lets Stardive install standalone alongside everything else.
 

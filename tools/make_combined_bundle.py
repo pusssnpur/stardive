@@ -231,8 +231,11 @@ def main():
         "  2. From its built-in SideStore, install the runner IPA and the music IPA\n"
         "     as standalone apps (slots 2 and 3), keeping their extensions.\n"
         "  3. In LiveContainer, import Stardive.ipa as a guest app (no app slot).\n"
-        "  4. Enable JIT for LiveContainer if your iOS version needs it, open the\n"
-        "     runner app once (again after every reboot), then start Stardive.\n\n"
+        "  4. Enable JIT for LiveContainer if your iOS version needs it. After every\n"
+        "     reboot, remount the Developer Disk Image first (Xcode, StikDebug or the\n"
+        "     iCTRL app; see vendor/iCTRL/README.md Step 2), then open the runner app\n"
+        "     once and start Stardive. The runner has no interface of its own: approve\n"
+        "     pairing and stop it from its long-press notifications.\n\n"
         "Note: as a LiveContainer guest, Stardive loses its Live Activity extension\n"
         "and locked-phone background reliability; the standalone apps are unaffected.\n",
         encoding="utf-8")
