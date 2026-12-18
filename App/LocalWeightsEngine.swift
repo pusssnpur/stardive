@@ -1,3 +1,4 @@
+import FoundationModels
 import Foundation
 
 /// Turns a downloaded open-weights model file (GGUF, MLX, …) into streamed chat text.
