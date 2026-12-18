@@ -169,6 +169,16 @@ final class ChatCompletionsActionModelTests: XCTestCase {
         XCTAssertFalse(text.contains("Equals"), "the equals key is missing from the fixture's element list")
     }
 
+    func testEmptyKeySendsNoAuthorizationHeader() throws {
+        let noKey = ChatCompletionsActionModel.Configuration(
+            endpoint: URL(string: "http://localhost:1/v1/chat/completions")!,
+            apiKey: "  ",
+            model: "test-model"
+        )
+        let request = try ChatCompletionsActionModel(noKey).makeURLRequest(for: ModelRequest(instruction: "x", observation: screen))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+    }
+
     func testDescriptionsNeverShowTheKey() {
         let configuration = model().configuration
         var dumped = ""

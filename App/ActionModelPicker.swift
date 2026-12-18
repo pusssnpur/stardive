@@ -59,7 +59,7 @@ struct ActionModelPicker: View {
                     Image(systemName: "sparkles").foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Automatic").font(.body.weight(.medium))
-                        Text("DeepSeek first, then GPT if needed")
+                        Text("DeepSeek first, GPT if needed, on-device with no key")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -70,8 +70,27 @@ struct ActionModelPicker: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("automatic")
+
+            Button { choose(.onDevice) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "iphone").foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("On-device").font(.body.weight(.medium))
+                        Text(OnDeviceActionModel.unavailableMessage ?? "Apple Intelligence model on this iPhone · no key, works offline")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    if session.actionChoice == .onDevice { checkmark }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("on-device")
         } footer: {
-            Text("OpenRouter base prices per 1M tokens. Images and provider rates can change the total.")
+            Text("OpenRouter base prices per 1M tokens. Images and provider rates can change the total. On-device runs on this iPhone instead — no key or charges, but text-only and less accurate.")
         }
     }
 

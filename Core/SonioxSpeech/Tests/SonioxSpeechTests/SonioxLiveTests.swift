@@ -13,7 +13,7 @@ final class SonioxLiveTests: XCTestCase {
         let phrase = "Open the calculator and add two plus two"
         let speech = try synthesise(phrase)
         let chunkBytes = 3200  // 100 ms at 16 kHz
-        let samples = speech.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        let samples = speech.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in Array(raw.bindMemory(to: Int16.self)) }
         // Speech is where a 20 ms window's mean level exceeds about -36 dBFS.
         let window = 320
         let loudWindows = stride(from: 0, to: samples.count - window, by: window).filter { start in

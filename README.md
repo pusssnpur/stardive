@@ -54,6 +54,7 @@ Stardive is a voice agent that runs on your iPhone. Tell it what you want to do 
 - **A countdown before anything risky.** Sending, posting, paying and deleting wait three seconds, with Cancel in the island.
 - **Dynamic Island.** What it heard, what it's doing, and a Stop button.
 - **No Stardive account.** Your provider keys stay in the iPhone Keychain.
+- **On-device optional.** Point **Actions** at Apple's on-device model instead of OpenRouter — inference runs on the iPhone itself, with no key, no charges and no network.
 
 ## Getting started
 
@@ -73,7 +74,7 @@ To build and sign Stardive yourself, you need:
 - **A Mac with Xcode 27,** signed in with your Apple ID under Xcode → Settings → Accounts.
 - **An iPhone on iOS 27** with Developer Mode on (Settings → Privacy & Security → Developer Mode), connected by cable, unlocked and trusting the Mac. Open Xcode → Window → Devices and Simulators once so Xcode prepares it for development.
 - **[XcodeGen](https://github.com/yonaskolb/XcodeGen) and `iproxy`:** `brew install xcodegen libusbmuxd`. The scripts use the Python 3 that comes with Xcode, with no extra packages.
-- **An [OpenRouter key](https://openrouter.ai/settings/keys)** for actions and optionally voice input. A [Soniox key](https://console.soniox.com/) is optional. Provider charges apply.
+- **An [OpenRouter key](https://openrouter.ai/settings/keys)** for actions and optionally voice input — or the on-device model instead (see [On-device](#on-device), needs a phone that supports Apple Intelligence). A [Soniox key](https://console.soniox.com/) is optional. Provider charges apply.
 
 Then:
 
@@ -139,6 +140,58 @@ The picker refreshes OpenRouter's public catalog when opened. Pull down to refre
 
 **Routing** tells OpenRouter which endpoint to prefer for the selected model: **Fastest response** (lowest latency, the default), **Fastest generation** (highest token throughput), or **Cheapest** (lowest price). OpenRouter can try other providers of the same model. Only Automatic switches models on failure.
 
+### On-device
+
+**Actions** can run on Apple's on-device model (the Foundation Models framework), entirely on this iPhone:
+
+1. Check **Settings → On-Device Model** on the phone: it shows whether this iPhone can run the model. If it says Apple Intelligence is off, turn it on under iOS **Settings → Apple Intelligence & Siri**; if the model is still downloading, wait for the download to finish.
+2. Choose **On-device** in the Actions picker (or **Use On-Device for Actions** in Settings), then tap **Talk** as usual. No API key, server or network connection is needed, and no screenshot is sent anywhere.
+
+No key is needed: **Automatic** falls back to the on-device model when no cloud key is saved, and with On-device actions the Automatic voice choice uses Apple on-device speech recognition (where the device and language support it; it fails with a clear message where they don't), so a session runs fully offline — only the runner pairing on the same phone is involved. Explicitly choosing a cloud voice service still uses that service and its key.
+
+Expect trade-offs. The on-device model is text-only, so it decides from the numbered element list rather than a screenshot: indexed taps (`tap 12`) work as usual, but point taps are limited to coordinates copied from listed elements, and an "unlabelled key" cannot be identified. It is also a much smaller model than the cloud presets, so answers are plainer and sometimes need the one automatic retry. **Automatic** and the cloud presets are unchanged; voice input is also unchanged (Apple Speech or Soniox still work, OpenRouter speech still needs its key). If the on-device model is unavailable, Talk reports why instead of starting a session that fails mid-task.
+
+### Chat (message the model)
+
+The main screen is voice-to-actions. Tap **Chat** to message the model directly instead — type a question, get a streamed reply. It uses Apple's on-device model by default, so no key, no server, works offline once Apple Intelligence is set up. History stays in the session until you clear it.
+
+### Local weights (download your own models)
+
+Instead of Apple's model, you can download your own open-weights model (`.gguf` for llama.cpp or `.mlxmodelc` for MLX) and chat with it entirely on the iPhone:
+
+1. **Settings → Local Models** → paste a direct download URL (Hugging Face resolve links work for public models) → **Download**.
+2. The file lands in the app's Documents folder. Tap it to select it as the chat model.
+3. Open **Chat** and message it. Nothing leaves the phone; no key, no server, no network after download.
+
+**Downloaded models use the llama.cpp engine** (`App/LlamaEngine.swift`) — no key, no server, no network after download. The `llama.swift.cpp` Swift package is already declared in `project.yml`; run `xcodegen generate` to fetch it, then build. Select a downloaded `.gguf` in Settings → Local Models and it becomes the chat model immediately.
+
+Large models (several GB) may not fit on this phone's RAM; start small (1–3B parameter quantized models).
+
+Large models (several GB) may not fit on this phone's RAM; start small (1–3B parameter quantized models).
+
+### Combined LiveContainer + SideStore bundle (free-account app limit)
+
+With a free developer account you can have only 3 installed apps, but this stack has four pieces. `tools/make_combined_bundle.py` packages them into one SideStore source in the layout that fits — no code is merged, each IPA keeps its own bundle:
+
+- **Slot 1:** the official **LiveContainer+SideStore** build, installed standalone. Its SideStore half signs and refreshes the other installs.
+- **Slot 2:** the **runner** IPA, installed standalone by SideStore. Stardive needs it as a real second process, so it cannot be a LiveContainer guest.
+- **Slot 3:** your **music app** IPA, installed standalone by SideStore so its processes and extensions register with iOS normally. (Pass `--music-ipa` to include it; omit it to leave the slot free.)
+- **Guest:** **Stardive.ipa**, imported into LiveContainer. Guests use no app slot and no provisioning App ID, which is what makes the layout fit. LiveContainer imports guests into its own `Documents/Applications`, so Stardive is delivered through the source rather than stuffed inside the LiveContainer bundle.
+
+```sh
+python3 tools/make_combined_bundle.py \
+    --download-lc \
+    --stardive-ipa dist/Stardive.ipa \
+    --runner-ipa vendor/iCTRL/iCTRLUITests-Runner.ipa \
+    --music-ipa /path/to/Music.ipa \
+    --base-url https://github.com/pusssnpur/stardive/releases/download/combined-1
+python3 -m http.server 8000 --directory dist/combined   # or upload dist/combined to a release
+```
+
+Then add `<base-url>/apps.json` as a source in SideStore, install in slot order (see the `SLOT-PLAN.txt` the script writes), and enable JIT for LiveContainer if your iOS version needs it. After every reboot, remount the Developer Disk Image first (via Xcode, StikDebug or the iCTRL app — see `vendor/iCTRL/README.md` Step 2), then open the runner and start Stardive. The runner has no interface of its own — it opens, starts its server and moves to the background, and is controlled from its long-press notifications (pairing approval, access toggles, Stop Server). Run the script with `--check` to validate a set of IPAs and print the slot/App ID estimate without writing anything.
+
+As a LiveContainer guest, Stardive loses its Live Activity extension and locked-phone background reliability; the standalone apps are unaffected. If locked-phone sessions are non-negotiable, a paid developer account (which lifts the 3-app limit) lets Stardive install standalone alongside everything else.
+
 | Voice input | When Stardive gets the words |
 |---|---|
 | Automatic | Streams through Soniox when its key is present, otherwise uses Apple Speech. |
@@ -167,7 +220,7 @@ Each package has its own tests, which run on the Mac without a phone: `cd Core/A
 ## Privacy and safety
 
 - **A model decides the taps.** It can do anything you can do by touching the phone, it makes mistakes, and text on screen can mislead it. The countdown is a check on control names, not a guarantee. Don't leave it unattended.
-- **What leaves the phone:** the selected speech service receives your audio (Soniox, Apple when not on-device, or the transcription provider through OpenRouter). The action model receives the transcript, a screenshot and on-screen text. There is no Stardive server.
+- **What leaves the phone:** the selected speech service receives your audio (Soniox, Apple when not on-device, or the transcription provider through OpenRouter). The action model receives the transcript, a screenshot and on-screen text. There is no Stardive server. With **On-device** selected for Actions, the model runs on the iPhone itself: the transcript and element list never leave the phone, and no screenshot is sent anywhere (voice input still follows the Voice input choice above).
 - **The runner** gives full control of the phone to whoever holds a paired key. Approve only the pairing requests you started.
 
 ## Known limits

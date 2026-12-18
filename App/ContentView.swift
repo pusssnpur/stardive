@@ -3,7 +3,9 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var session: SessionController
+    @StateObject private var chatSession = ChatSession()
     @State private var showingSettings = false
+    @State private var showingChat = false
 
     var body: some View {
         VStack(spacing: 24) {
@@ -75,6 +77,21 @@ struct ContentView: View {
             .disabled(session.isStopping)
             .accessibilityIdentifier("talk-button")
             .padding(.horizontal, 24)
+
+            Button { showingChat = true } label: {
+                Label("Chat", systemImage: "message.circle")
+                    .font(.title3.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.bordered)
+            .tint(.blue)
+            .disabled(session.isRunning || session.isStarting)
+            .accessibilityIdentifier("chat-button")
+            .padding(.horizontal, 24)
+            .sheet(isPresented: $showingChat) {
+                ChatView()
+            }
             .padding(.bottom, 24)
         }
         .accessibilityHidden(showingSettings)
@@ -82,6 +99,7 @@ struct ContentView: View {
             SettingsView()
                 .disabled(!session.canConfigure)
         }
+        .environmentObject(chatSession)
         .onChange(of: session.canConfigure) { _, idle in
             if !idle { showingSettings = false }
         }
@@ -103,6 +121,7 @@ struct ModelPickers: View {
     private var actionTitle: String {
         switch session.actionChoice {
         case .automatic: "Automatic"
+        case .onDevice: "On-device"
         case .model(let id): session.actionCatalog.model(id).name
         }
     }
@@ -179,8 +198,12 @@ struct ModelPickers: View {
 
     private var hint: String {
         if session.isRunning { return "Stop the session to change models." }
+        if session.actionChoice == .onDevice {
+            return OnDeviceActionModel.unavailableMessage
+                ?? "Actions are decided on this iPhone — nothing about the screen leaves the phone. Expect plainer answers than the cloud models."
+        }
         switch session.voiceChoice {
-        case .automatic: return "Automatic uses Soniox when a key is available, otherwise Apple Speech."
+        case .automatic: return "Automatic uses Soniox when a key is available, otherwise Apple Speech (on-device when supported)."
         case .apple: return "Apple Speech uses on-device recognition when available."
         case .soniox: return "Live transcription with your Soniox key."
         case .openRouter(let model):

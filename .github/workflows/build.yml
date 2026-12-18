@@ -1,0 +1,48 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  core-tests:
+    name: Core package tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+      - name: Test every Core package
+        run: |
+          set -e
+          for package in StardiveProtocol ActionModels AgentLoop RunnerClient SonioxSpeech; do
+            echo "=== Core/$package ==="
+            (cd "Core/$package" && swift test)
+          done
+
+  app-build:
+    name: App build (simulator, unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show toolchain and SDKs
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodebuild -showsdks | grep -i ios || true
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the Xcode project
+        run: xcodegen generate
+      - name: Build the app and its tests without signing
+        run: |
+          xcodebuild \
+            -project Stardive.xcodeproj \
+            -scheme Stardive \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build-for-testing
