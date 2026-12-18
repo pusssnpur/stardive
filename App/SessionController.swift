@@ -16,12 +16,14 @@ final class SessionController: ObservableObject {
         case microphoneDenied
         case noModelKey
         case missingKey(String)
+        case onDeviceUnavailable(String)
 
         var description: String {
             switch self {
             case .microphoneDenied: "Microphone access was denied."
             case .noModelKey: "Add an OpenRouter API key in Settings to start."
             case .missingKey(let provider): "Missing \(provider) API key. Add it in Settings or choose another model."
+            case .onDeviceUnavailable(let message): message
             }
         }
     }
@@ -221,11 +223,19 @@ final class SessionController: ObservableObject {
 
     // MARK: - Parts
 
-    /// Only Automatic may send a request to a different model after a failure.
+    /// Only Automatic may send a request to a different model after a failure. An on-device
+    /// choice is strict: it never falls back to a cloud provider, so an on-device session
+    /// sends nothing about the screen off the phone for actions.
     private func makeModel() throws -> any ActionModel {
         let log = log
-        func logged(_ model: ChatCompletionsActionModel) -> LoggedActionModel {
+        func logged(_ model: any ActionModel) -> LoggedActionModel {
             LoggedActionModel(model: model, log: log)
+        }
+        if actionChoice == .onDevice {
+            if let message = OnDeviceActionModel.unavailableMessage {
+                throw Failure.onDeviceUnavailable(message)
+            }
+            return RetryingActionModel(logged(OnDeviceActionModel()))
         }
         let primary: (any ActionModel)?
         let secondary: (any ActionModel)?
@@ -431,6 +441,8 @@ final class SessionController: ObservableObject {
             "audio_buffers": audio.buffers,
             "audio_level": audio.level,
             "model": modelName,
+            "action_choice": actionChoice.rawValue,
+            "on_device_available": OnDeviceActionModel.unavailableMessage == nil,
             "speech": speechName,
             "island_showing": island.isShowing,
             "island_updates": island.updatesSent,

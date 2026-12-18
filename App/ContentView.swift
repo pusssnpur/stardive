@@ -103,6 +103,7 @@ struct ModelPickers: View {
     private var actionTitle: String {
         switch session.actionChoice {
         case .automatic: "Automatic"
+        case .onDevice: "On-device"
         case .model(let id): session.actionCatalog.model(id).name
         }
     }
@@ -179,6 +180,10 @@ struct ModelPickers: View {
 
     private var hint: String {
         if session.isRunning { return "Stop the session to change models." }
+        if session.actionChoice == .onDevice {
+            return OnDeviceActionModel.unavailableMessage
+                ?? "Actions are decided on this iPhone — nothing about the screen leaves the phone. Expect plainer answers than the cloud models."
+        }
         switch session.voiceChoice {
         case .automatic: return "Automatic uses Soniox when a key is available, otherwise Apple Speech."
         case .apple: return "Apple Speech uses on-device recognition when available."

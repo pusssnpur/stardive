@@ -16,6 +16,8 @@ struct SettingsView: View {
                     Label("Keys are stored in this iPhone’s Keychain.", systemImage: "lock.fill")
                 }
 
+                OnDeviceSection()
+
                 Section("Models") {
                     ModelPickers()
                         .listRowInsets(EdgeInsets())
@@ -213,5 +215,45 @@ private struct KeyEditor: View {
     private func resetFeedback() {
         result = nil
         storageError = nil
+    }
+}
+
+/// The on-device model: whether this iPhone can run it, and a way to choose it. There is
+/// nothing to configure (Apple's model is fixed), so this section is status plus a button.
+/// The status is read fresh on every render; availability changes only in Settings.
+private struct OnDeviceSection: View {
+    @EnvironmentObject private var session: SessionController
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                Text(OnDeviceActionModel.unavailableMessage ?? "Available")
+            } label: {
+                Label("Status on this iPhone", systemImage: "iphone")
+            }
+            .accessibilityIdentifier("on-device-status")
+
+            Button { useOnDevice() } label: {
+                HStack {
+                    Label("Use On-Device for Actions", systemImage: "hand.tap")
+                    Spacer()
+                    if session.actionChoice == .onDevice {
+                        Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)
+                    }
+                }
+            }
+            .disabled(OnDeviceActionModel.unavailableMessage != nil)
+            .accessibilityIdentifier("on-device-use")
+        } header: {
+            Text("On-Device Model")
+        } footer: {
+            Text("Runs entirely on this iPhone with Apple Intelligence — no server, no API key, works offline, and nothing about the screen leaves the phone. The on-device model is text-only, so it decides from the element list (no screenshots), and it is less accurate than the cloud models: expect plainer answers and the occasional retry. Needs an iPhone that supports Apple Intelligence with it turned on.")
+        }
+    }
+
+    private func useOnDevice() {
+        guard session.canConfigure, OnDeviceActionModel.unavailableMessage == nil else { return }
+        session.actionChoice = .onDevice
+        session.settingsDidChange()
     }
 }

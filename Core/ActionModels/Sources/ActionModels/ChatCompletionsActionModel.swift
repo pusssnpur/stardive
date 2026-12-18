@@ -19,7 +19,8 @@ public struct ChatCompletionsActionModel: ActionModel {
     public struct Configuration: Sendable {
         /// The chat-completions URL, such as https://api.cerebras.ai/v1/chat/completions.
         public var endpoint: URL
-        /// Sent as a bearer token. Never included in descriptions of the configuration.
+        /// Sent as a bearer token, unless empty — a keyless endpoint needs none, and an empty
+        /// one sends no `Authorization` header at all. Never included in descriptions.
         public var apiKey: String
         /// The model id sent in the request body.
         public var model: String
@@ -131,7 +132,10 @@ public struct ChatCompletionsActionModel: ActionModel {
 
         var urlRequest = URLRequest(url: configuration.endpoint, timeoutInterval: configuration.timeout)
         urlRequest.httpMethod = "POST"
-        urlRequest.setValue("Bearer \(configuration.apiKey)", forHTTPHeaderField: "Authorization")
+        let bearer = configuration.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !bearer.isEmpty {
+            urlRequest.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         urlRequest.httpBody = try JSONEncoder().encode(JSONValue.object(body))
