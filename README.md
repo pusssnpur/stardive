@@ -149,6 +149,29 @@ The picker refreshes OpenRouter's public catalog when opened. Pull down to refre
 
 Expect trade-offs. The on-device model is text-only, so it decides from the numbered element list rather than a screenshot: indexed taps (`tap 12`) work as usual, but point taps are limited to coordinates copied from listed elements, and an "unlabelled key" cannot be identified. It is also a much smaller model than the cloud presets, so answers are plainer and sometimes need the one automatic retry. **Automatic** and the cloud presets are unchanged; voice input is also unchanged (Apple Speech or Soniox still work, OpenRouter speech still needs its key). If the on-device model is unavailable, Talk reports why instead of starting a session that fails mid-task.
 
+### Combined LiveContainer + SideStore bundle (free-account app limit)
+
+With a free developer account you can have only 3 installed apps, but this stack has four pieces. `tools/make_combined_bundle.py` packages them into one SideStore source in the layout that fits — no code is merged, each IPA keeps its own bundle:
+
+- **Slot 1:** the official **LiveContainer+SideStore** build, installed standalone. Its SideStore half signs and refreshes the other installs.
+- **Slot 2:** the **runner** IPA, installed standalone by SideStore. Stardive needs it as a real second process, so it cannot be a LiveContainer guest.
+- **Slot 3:** your **music app** IPA, installed standalone by SideStore so its processes and extensions register with iOS normally. (Pass `--music-ipa` to include it; omit it to leave the slot free.)
+- **Guest:** **Stardive.ipa**, imported into LiveContainer. Guests use no app slot and no provisioning App ID, which is what makes the layout fit. LiveContainer imports guests into its own `Documents/Applications`, so Stardive is delivered through the source rather than stuffed inside the LiveContainer bundle.
+
+```sh
+python3 tools/make_combined_bundle.py \
+    --download-lc \
+    --stardive-ipa dist/Stardive.ipa \
+    --runner-ipa vendor/iCTRL/iCTRLUITests-Runner.ipa \
+    --music-ipa /path/to/Music.ipa \
+    --base-url https://github.com/pusssnpur/stardive/releases/download/combined-1
+python3 -m http.server 8000 --directory dist/combined   # or upload dist/combined to a release
+```
+
+Then add `<base-url>/apps.json` as a source in SideStore, install in slot order (see the `SLOT-PLAN.txt` the script writes), enable JIT for LiveContainer if your iOS version needs it, open the runner once after each reboot, and start Stardive. Run the script with `--check` to validate a set of IPAs and print the slot/App ID estimate without writing anything.
+
+As a LiveContainer guest, Stardive loses its Live Activity extension and locked-phone background reliability; the standalone apps are unaffected. If locked-phone sessions are non-negotiable, a paid developer account (which lifts the 3-app limit) lets Stardive install standalone alongside everything else.
+
 | Voice input | When Stardive gets the words |
 |---|---|
 | Automatic | Streams through Soniox when its key is present, otherwise uses Apple Speech. |
