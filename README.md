@@ -151,6 +151,22 @@ No key is needed: **Automatic** falls back to the on-device model when no cloud 
 
 Expect trade-offs. The on-device model is text-only, so it decides from the numbered element list rather than a screenshot: indexed taps (`tap 12`) work as usual, but point taps are limited to coordinates copied from listed elements, and an "unlabelled key" cannot be identified. It is also a much smaller model than the cloud presets, so answers are plainer and sometimes need the one automatic retry. **Automatic** and the cloud presets are unchanged; voice input is also unchanged (Apple Speech or Soniox still work, OpenRouter speech still needs its key). If the on-device model is unavailable, Talk reports why instead of starting a session that fails mid-task.
 
+### Chat (message the model)
+
+The main screen is voice-to-actions. Tap **Chat** to message the model directly instead — type a question, get a streamed reply. It uses Apple's on-device model by default, so no key, no server, works offline once Apple Intelligence is set up. History stays in the session until you clear it.
+
+### Local weights (download your own models)
+
+Instead of Apple's model, you can download your own open-weights model (`.gguf` for llama.cpp or `.mlxmodelc` for MLX) and chat with it entirely on the iPhone:
+
+1. **Settings → Local Models** → paste a direct download URL (Hugging Face resolve links work for public models) → **Download**.
+2. The file lands in the app's Documents folder. Tap it to select it as the chat model.
+3. Open **Chat** and message it. Nothing leaves the phone; no key, no server, no network after download.
+
+**The inference backend for downloaded files isn't built yet.** `LocalWeightsEngine` in `Core/ActionModels` is a plug-in point: add `mlx-swift` or `llama.swift.cpp` to `Core/ActionModels/Package.swift`, implement `load(_:)` and `streamReply(to:history:)` against your downloaded file, and downloaded models will start answering. Until then, downloaded files are stored but can't generate text — fall back to the on-device model, which works with no setup.
+
+Large models (several GB) may not fit on this phone's RAM; start small (1–3B parameter quantized models).
+
 ### Combined LiveContainer + SideStore bundle (free-account app limit)
 
 With a free developer account you can have only 3 installed apps, but this stack has four pieces. `tools/make_combined_bundle.py` packages them into one SideStore source in the layout that fits — no code is merged, each IPA keeps its own bundle:

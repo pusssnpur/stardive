@@ -18,6 +18,8 @@ struct SettingsView: View {
 
                 OnDeviceSection()
 
+                LocalModelsSection()
+
                 Section("Models") {
                     ModelPickers()
                         .listRowInsets(EdgeInsets())
@@ -257,3 +259,130 @@ private struct OnDeviceSection: View {
         session.settingsDidChange()
     }
 }
+
+/// Download and select open-weights model files for chat. Files live in the app's
+/// Documents folder and never leave the phone. The actual inference engine is a
+/// plug-in point: wire a real llama.cpp or mlx-swift backend in Core/ActionModels
+/// before a downloaded model will answer.
+private struct LocalModelsSection: View {
+    @EnvironmentObject private var chatSession: ChatSession
+    @StateObject private var store = LocalModelStore.shared
+    @State private var urlDraft = ""
+    @State private var showingURLInput = false
+
+    var body: some View {
+        Section {
+            if let selected = store.selectedModel {
+                LabeledContent {
+                    Text(selected.name)
+                } label: {
+                    Label("Local model for chat", systemImage: "cpu")
+                }
+                Button("Use Apple on-device model instead") {
+                    chatSession.useOnDeviceModel()
+                    store.selectedModelURL = nil
+                }
+                .font(.caption)
+                .foregroundStyle(.tint)
+
+                ForEach(store.availableModels) { model in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.name).font(.caption).fontWeight(.medium)
+                            if let size = store.size(of: model.url) {
+                                Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        if model.url == store.selectedModelURL {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        }
+                        Button(role: .destructive) { store.delete(model.url) } label: {
+                            Image(systemName: "trash").foregroundStyle(.red)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        store.selectedModelURL = model.url
+                        Task {
+                            try? await chatSession.useLocalModel(model.url)
+                        }
+                    }
+                }
+
+                if store.availableModels.isEmpty {
+                    Text("No downloaded models yet.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Button { showingURLInput = true } label: {
+                    HStack {
+                        Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
+                        Text(store.selectedModelURL != nil ? "Download another model…" : "Download a model…")
+                    }
+                }
+                .alert("Model URL", isPresented: $showingURLInput) {
+                    TextField("https://example.com/model.gguf", text: $urlDraft)
+                    Button("Download", action: download)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Paste a direct link to a .gguf or .mlxmodelc file. Hugging Face " +
+                         "resolve URLs work for public models.")
+                }
+
+                if let progress = store.downloads.values.first(where: { $0.progress < 1 || $0.error != nil }) {
+                    if let error = progress.error {
+                        Text("Download failed: \(error)").font(.caption).foregroundStyle(.red)
+                    } else {
+                        ProgressView(value: progress.progress)
+                            .tint(.blue)
+                    }
+                }
+            } else {
+                ContentUnavailableView(
+                    "No local model selected",
+                    systemImage: "cpu",
+                    description: Text("Chat uses Apple's on-device model by default (no key, works offline). " +
+                                      "Download an open-weights model to use it instead.")
+                )
+                Button { showingURLInput = true } label: {
+                    HStack {
+                        Image(systemName: "arrow.down.circle").foregroundStyle(.tint)
+                        Text("Download a model…")
+                    }
+                }
+                .alert("Model URL", isPresented: $showingURLInput) {
+                    TextField("https://example.com/model.gguf", text: $urlDraft)
+                    Button("Download", action: download)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Paste a direct link to a .gguf or .mlxmodelc file.")
+                }
+            }
+        } header: {
+            Text("Local Models (Chat)")
+        } footer: {
+            Text("Downloaded models run entirely on this iPhone — no key, no server, no network. " +
+                 "The inference backend for downloaded files isn't wired yet: add llama.cpp or mlx-swift " +
+                 "to Core/ActionModels/Package.swift and implement LocalWeightsEngine, or keep using " +
+                 "Apple's on-device model. Large models (several GB) may not fit on this phone's RAM.")
+        }
+    }
+
+    private func download() {
+        guard let url = URL(string: urlDraft.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "http" || url.scheme == "https" else { return }
+        urlDraft = ""
+        Task {
+            do {
+                try await store.download(from: url)
+                try? await chatSession.useLocalModel(url)
+                store.selectedModelURL = url
+            } catch {
+                // Error already surfaced via store.downloads; nothing extra to show.
+            }
+        }
+    }
+}
+
