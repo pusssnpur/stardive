@@ -36,7 +36,7 @@ struct StardiveLiveActivity: Widget {
                     Text(context.state.heard.isEmpty ? "Say what you want done." : context.state.heard)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(context.state.phase == .error ? 6 : 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 6)
                 }
@@ -111,8 +111,9 @@ private struct ExpandedCard: View {
                 if !state.heard.isEmpty {
                     Text(state.heard)
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(2)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(state.phase == .error ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()

@@ -88,6 +88,11 @@ final class SessionController: ObservableObject {
         if canConfigure { problem = "" }
     }
 
+    /// Dismisses the current problem message. A new session clears it too.
+    func clearProblem() {
+        problem = ""
+    }
+
     /// `listening: false` starts a test session: the microphone runs only to keep the app alive
     /// in the background, and nothing it picks up is recognised or sent anywhere.
     func start(listening: Bool = true) async {

@@ -161,10 +161,13 @@ final class LocalModelStore: NSObject, ObservableObject {
     func delete(_ option: LocalModelOption) {
         cancelActiveTask()
         clearActive()
-        try? FileManager.default.removeItem(at: url(for: option))
+        let main = url(for: option)
         if let mmproj = mmprojURL(for: option) {
+            LocalLLM.shared.unloadIfLoaded(path: mmproj.path)
             try? FileManager.default.removeItem(at: mmproj)
         }
+        LocalLLM.shared.unloadIfLoaded(path: main.path)
+        try? FileManager.default.removeItem(at: main)
         states[option.id] = .missing
     }
 
@@ -257,6 +260,8 @@ extension LocalModelStore: URLSessionDownloadDelegate {
         }
         do {
             try FileManager.default.createDirectory(at: LocalActionModel.modelsDirectory, withIntermediateDirectories: true)
+            // Do not overwrite a model file while llama.cpp still has it mapped.
+            LocalLLM.shared.unloadIfLoaded(path: destination.path)
             if FileManager.default.fileExists(atPath: destination.path) {
                 try FileManager.default.removeItem(at: destination)
             }

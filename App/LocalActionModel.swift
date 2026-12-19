@@ -19,6 +19,14 @@ enum ModelCategory: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    var icon: String {
+        switch self {
+        case .vision: "eye"
+        case .chat: "bubble.left.and.bubble.right"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        }
+    }
+
     var subtitle: String {
         switch self {
         case .vision: "Reads the screen and controls apps"
@@ -88,9 +96,12 @@ enum LocalModelCatalog {
 
     static func defaultOption(for category: ModelCategory) -> LocalModelOption {
         switch category {
-        case .vision: vision[1]
-        case .chat: chat.first { $0.id == "chat-dolphin-qwen2.5-1.5b" } ?? chat[3]
-        case .code: code[1]
+        case .vision:
+            option(id: "qwen3-vl-2b") ?? vision[0]
+        case .chat:
+            option(id: "chat-dolphin-qwen2.5-1.5b") ?? chat[0]
+        case .code:
+            option(id: "code-qwen2.5-coder-1.5b") ?? code[0]
         }
     }
 
@@ -115,6 +126,18 @@ enum LocalModelCatalog {
             mmprojSize: "104 MB"
         ),
         LocalModelOption(
+            id: "smolvlm2-500m",
+            name: "SmolVLM2 500M Video",
+            size: "437 MB + 109 MB vision",
+            fileName: "SmolVLM2-500M-Video-Instruct-Q8_0.gguf",
+            url: URL(string: "https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf")!,
+            note: "Tiny vision model; 6 GB iPhones",
+            category: .vision,
+            mmprojURL: URL(string: "https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf")!,
+            mmprojFileName: "mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf",
+            mmprojSize: "109 MB"
+        ),
+        LocalModelOption(
             id: "qwen3-vl-2b",
             name: "Qwen3-VL 2B Instruct",
             size: "1.1 GB + 445 MB vision",
@@ -127,6 +150,18 @@ enum LocalModelCatalog {
             mmprojSize: "445 MB"
         ),
         LocalModelOption(
+            id: "smolvlm2-2.2b",
+            name: "SmolVLM2 2.2B Video",
+            size: "1.1 GB + 593 MB vision",
+            fileName: "SmolVLM2-2.2B-Instruct-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/SmolVLM2-2.2B-Instruct-Q4_K_M.gguf")!,
+            note: "Fast image reading; 8 GB iPhones",
+            category: .vision,
+            mmprojURL: URL(string: "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf")!,
+            mmprojFileName: "mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf",
+            mmprojSize: "593 MB"
+        ),
+        LocalModelOption(
             id: "lfm2.5-vl-3b",
             name: "Liquid LFM2.5-VL 3B",
             size: "1.7 GB + 583 MB vision",
@@ -137,6 +172,18 @@ enum LocalModelCatalog {
             mmprojURL: URL(string: "https://huggingface.co/LiquidAI/LFM2.5-VL-3B-GGUF/resolve/main/mmproj-LFM2.5-VL-3B-Q8_0.gguf")!,
             mmprojFileName: "mmproj-LFM2.5-VL-3B-Q8_0.gguf",
             mmprojSize: "583 MB"
+        ),
+        LocalModelOption(
+            id: "gemma-3-4b",
+            name: "Gemma 3 4B IT",
+            size: "2.5 GB + 851 MB vision",
+            fileName: "gemma-3-4b-it-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf")!,
+            note: "Gemma vision; 8–12 GB iPhones",
+            category: .vision,
+            mmprojURL: URL(string: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/mmproj-model-f16.gguf")!,
+            mmprojFileName: "mmproj-gemma-3-4b-it-f16.gguf",
+            mmprojSize: "851 MB"
         ),
         LocalModelOption(
             id: "qwen2.5-vl-3b",
@@ -161,6 +208,30 @@ enum LocalModelCatalog {
             mmprojURL: URL(string: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf")!,
             mmprojFileName: "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
             mmprojSize: "454 MB"
+        ),
+        LocalModelOption(
+            id: "qwen3-vl-8b",
+            name: "Qwen3-VL 8B Instruct",
+            size: "5.0 GB + 752 MB vision",
+            fileName: "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/Qwen3VL-8B-Instruct-Q4_K_M.gguf")!,
+            note: "Best vision; 12–16 GB iPhones",
+            category: .vision,
+            mmprojURL: URL(string: "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf")!,
+            mmprojFileName: "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf",
+            mmprojSize: "752 MB"
+        ),
+        LocalModelOption(
+            id: "gemma-3-12b",
+            name: "Gemma 3 12B IT",
+            size: "7.3 GB + 854 MB vision",
+            fileName: "gemma-3-12b-it-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/ggml-org/gemma-3-12b-it-GGUF/resolve/main/gemma-3-12b-it-Q4_K_M.gguf")!,
+            note: "Large Gemma vision; 16 GB iPhones",
+            category: .vision,
+            mmprojURL: URL(string: "https://huggingface.co/ggml-org/gemma-3-12b-it-GGUF/resolve/main/mmproj-model-f16.gguf")!,
+            mmprojFileName: "mmproj-gemma-3-12b-it-f16.gguf",
+            mmprojSize: "854 MB"
         ),
         LocalModelOption(
             id: "showui-2b",
@@ -195,6 +266,15 @@ enum LocalModelCatalog {
 
     static let chat: [LocalModelOption] = [
         LocalModelOption(
+            id: "chat-smollm2-135m",
+            name: "SmolLM2 135M Instruct",
+            size: "105 MB",
+            fileName: "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf")!,
+            note: "Tiniest; instant quick replies",
+            category: .chat
+        ),
+        LocalModelOption(
             id: "chat-smollm2-360m",
             name: "SmolLM2 360M Instruct",
             size: "270 MB",
@@ -213,12 +293,30 @@ enum LocalModelCatalog {
             category: .chat
         ),
         LocalModelOption(
+            id: "chat-gemma-3-1b",
+            name: "Gemma 3 1B IT",
+            size: "806 MB",
+            fileName: "gemma-3-1b-it-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf")!,
+            note: "Small and chatty; 6 GB iPhones",
+            category: .chat
+        ),
+        LocalModelOption(
             id: "chat-llama-3.2-1b",
             name: "Llama 3.2 1B Instruct",
             size: "808 MB",
             fileName: "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
             url: URL(string: "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf")!,
             note: "Balanced speed and accuracy",
+            category: .chat
+        ),
+        LocalModelOption(
+            id: "chat-gemma-2-2b",
+            name: "Gemma 2 2B IT",
+            size: "1.7 GB",
+            fileName: "gemma-2-2b-it-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf")!,
+            note: "Friendly small model; 8 GB iPhones",
             category: .chat
         ),
         LocalModelOption(
@@ -255,6 +353,15 @@ enum LocalModelCatalog {
             fileName: "qwen2.5-3b-instruct-q4_k_m.gguf",
             url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf")!,
             note: "Best chat quality; 12 GB iPhones",
+            category: .chat
+        ),
+        LocalModelOption(
+            id: "chat-qwen3-4b-2507",
+            name: "Qwen3 4B Instruct 2507",
+            size: "2.5 GB",
+            fileName: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf")!,
+            note: "Strong non-thinking chat; 8–12 GB iPhones",
             category: .chat
         ),
         LocalModelOption(
@@ -302,6 +409,15 @@ enum LocalModelCatalog {
             note: "Strong small reasoner; shows its steps in Think mode",
             category: .chat
         ),
+        LocalModelOption(
+            id: "chat-qwen3-4b",
+            name: "Qwen3 4B (Thinking)",
+            size: "2.5 GB",
+            fileName: "Qwen3-4B-Q4_K_M.gguf",
+            url: URL(string: "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf")!,
+            note: "Largest small reasoner; shows its steps in Think mode",
+            category: .chat
+        ),
     ]
 
     // MARK: - Code models
@@ -341,6 +457,24 @@ enum LocalModelCatalog {
             fileName: "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
             url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/qwen2.5-coder-7b-instruct-q4_k_m.gguf")!,
             note: "Best code quality; 12 GB iPhones",
+            category: .code
+        ),
+        LocalModelOption(
+            id: "code-deepseek-coder-v2-lite",
+            name: "DeepSeek-Coder-V2 Lite",
+            size: "7.0 GB",
+            fileName: "DeepSeek-Coder-V2-Lite-Instruct-IQ3_XXS.gguf",
+            url: URL(string: "https://huggingface.co/bartowski/DeepSeek-Coder-V2-Lite-Instruct-GGUF/resolve/main/DeepSeek-Coder-V2-Lite-Instruct-IQ3_XXS.gguf")!,
+            note: "MoE 16B coder; 12–16 GB iPhones",
+            category: .code
+        ),
+        LocalModelOption(
+            id: "code-qwen2.5-coder-14b",
+            name: "Qwen2.5-Coder 14B Instruct",
+            size: "9.0 GB",
+            fileName: "qwen2.5-coder-14b-instruct-q4_k_m.gguf",
+            url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct-GGUF/resolve/main/qwen2.5-coder-14b-instruct-q4_k_m.gguf")!,
+            note: "Most accurate code; 16 GB iPhones",
             category: .code
         ),
     ]
@@ -421,7 +555,9 @@ struct LocalActionModel: ActionModel {
             }
         } catch {
             if Task.isCancelled { throw CancellationError() }
-            throw ActionModelError.badReply("the local model failed: \(error.localizedDescription)")
+            let reason = (error as? LocalizedError)?.errorDescription
+                ?? "the local model failed: \(error.localizedDescription)"
+            throw ActionModelError.badReply(reason)
         }
         try Task.checkCancellation()
         for action in parser.finish() {

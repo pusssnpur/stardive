@@ -276,11 +276,11 @@ struct ChatView: View {
                         }
                     }
                     if !controller.error.isEmpty {
-                        Text(controller.error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal)
-                            .padding(.bottom, 4)
+                        ErrorNotice(message: controller.error) {
+                            controller.error = ""
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
                     }
                     if let pendingImage, let image = UIImage(data: pendingImage) {
                         HStack {

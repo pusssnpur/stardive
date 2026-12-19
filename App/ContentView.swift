@@ -72,11 +72,10 @@ struct ContentView: View {
             }
 
             if !session.problem.isEmpty {
-                Text(session.problem)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
+                ErrorNotice(message: session.problem) {
+                    session.clearProblem()
+                }
+                .padding(.horizontal, 16)
             }
 
             Button {

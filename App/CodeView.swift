@@ -315,6 +315,7 @@ struct CodeView: View {
     @State private var draft = ""
     @State private var showingModels = false
     @State private var showingHistory = false
+    @State private var gitHubDraft: GitHubPushDraft?
 
     var body: some View {
         SidebarOverlay(isOpen: $showingHistory) {
@@ -342,11 +343,11 @@ struct CodeView: View {
                         }
                     }
                     if !controller.error.isEmpty {
-                        Text(controller.error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding(.horizontal)
-                            .padding(.bottom, 4)
+                        ErrorNotice(message: controller.error) {
+                            controller.error = ""
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
                     }
                     inputBar
                 }
@@ -387,6 +388,9 @@ struct CodeView: View {
                 }
                 .sheet(isPresented: $controller.showingModelPreview) {
                     ScultaPreviewSheet(controller: controller)
+                }
+                .sheet(item: $gitHubDraft) { push in
+                    GitHubPushView(draft: push)
                 }
             }
         } sidebar: {
@@ -508,6 +512,9 @@ struct CodeView: View {
                             in3DMode: controller.mode == .model3d,
                             onRender3D: {
                                 controller.renderModel(code: content, view: "quad", showSheet: true)
+                            },
+                            onGitHub: {
+                                gitHubDraft = GitHubPushDraft(code: content, language: language)
                             }
                         )
                     }
@@ -554,6 +561,7 @@ struct CodeBlockView: View {
     let onArtifact: () -> Void
     var in3DMode: Bool = false
     var onRender3D: (() -> Void)? = nil
+    var onGitHub: (() -> Void)? = nil
     @State private var copied = false
 
     private var isHTML: Bool {
@@ -580,6 +588,11 @@ struct CodeBlockView: View {
                 } else if isHTML {
                     Button("Artifact", systemImage: "square.on.square") { onArtifact() }
                         .font(.caption)
+                }
+                if let onGitHub {
+                    Button("GitHub", systemImage: "arrow.up.to.line") { onGitHub() }
+                        .font(.caption)
+                        .accessibilityLabel("Push to GitHub")
                 }
                 Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     UIPasteboard.general.string = code

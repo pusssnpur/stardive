@@ -21,13 +21,13 @@ enum TaskFailure: Error, Equatable {
         }
     }
 
-    /// One bounded line saying what a phone or model implementation reported.
+    /// One line saying what a phone or model implementation reported, with nothing cut out.
     static func describe(_ error: any Error) -> String {
         let text = (error as? LocalizedError)?.errorDescription
             ?? (error as? URLError)?.localizedDescription
             ?? String(describing: error)
-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Unknown error"
-        return line.count > 120 ? line.prefix(119) + "\u{2026}" : line
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Unknown error" : trimmed
     }
 }
 

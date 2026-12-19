@@ -299,10 +299,10 @@ final class TaskTests: XCTestCase {
         XCTAssertEqual(h.statusLines.suffix(2), ["done Done|Nothing to do", "listening Listening"])
     }
 
-    func testALongErrorIsCutToOneShortLine() {
-        let text = TaskFailure.describe(FakeFailure(String(repeating: "x", count: 300) + "\nsecond line"))
-        XCTAssertEqual(text.count, 120)
-        XCTAssertTrue(text.hasSuffix("\u{2026}"))
+    func testALongErrorKeepsTheWholeMessage() {
+        let message = String(repeating: "x", count: 300) + "\nsecond line"
+        XCTAssertEqual(TaskFailure.describe(FakeFailure(message)), message)
+        XCTAssertEqual(TaskFailure.describe(FakeFailure("  \n ")), "Unknown error")
         XCTAssertEqual(TaskFailure.describe(URLError(.timedOut)), URLError(.timedOut).localizedDescription)
     }
 

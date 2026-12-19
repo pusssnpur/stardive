@@ -307,11 +307,10 @@ struct TalkModeView: View {
                         .padding(.horizontal, 24)
                 }
                 if !talk.error.isEmpty {
-                    Text(talk.error)
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
+                    ErrorNotice(message: talk.error) {
+                        talk.error = ""
+                    }
+                    .padding(.horizontal, 18)
                 }
                 Text(talk.model.name)
                     .font(.caption)

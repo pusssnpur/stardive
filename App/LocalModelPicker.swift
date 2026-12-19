@@ -5,15 +5,30 @@ import SwiftUI
 struct LocalModelPicker: View {
     var category: ModelCategory? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 if let category {
-                    section(category)
+                    if filtered(LocalModelCatalog.options(for: category)).isEmpty {
+                        ContentUnavailableView.search(text: query)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        section(category)
+                    }
                 } else {
                     ForEach(ModelCategory.allCases) { item in
                         section(item)
+                    }
+                    if !trimmedQuery.isEmpty,
+                       ModelCategory.allCases.allSatisfy({ filtered(LocalModelCatalog.options(for: $0)).isEmpty }) {
+                        ContentUnavailableView.search(text: query)
+                            .listRowBackground(Color.clear)
                     }
                 }
                 Section {
@@ -25,6 +40,7 @@ struct LocalModelPicker: View {
             }
             .navigationTitle(category?.title ?? "Model Hub")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search models")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done", systemImage: "checkmark") { dismiss() }
@@ -35,14 +51,26 @@ struct LocalModelPicker: View {
     }
 
     @ViewBuilder private func section(_ category: ModelCategory) -> some View {
-        Section {
-            ForEach(LocalModelCatalog.options(for: category)) { option in
-                LocalModelRow(option: option)
+        let options = filtered(LocalModelCatalog.options(for: category))
+        if !options.isEmpty {
+            Section {
+                ForEach(options) { option in
+                    LocalModelRow(option: option)
+                }
+            } header: {
+                Label(category.title, systemImage: category.icon)
+            } footer: {
+                Text(category.subtitle)
             }
-        } header: {
-            Text(category.title)
-        } footer: {
-            Text(category.subtitle)
+        }
+    }
+
+    private func filtered(_ options: [LocalModelOption]) -> [LocalModelOption] {
+        guard !trimmedQuery.isEmpty else { return options }
+        return options.filter { option in
+            option.name.localizedCaseInsensitiveContains(trimmedQuery)
+                || option.note.localizedCaseInsensitiveContains(trimmedQuery)
+                || option.id.localizedCaseInsensitiveContains(trimmedQuery)
         }
     }
 }
@@ -58,17 +86,39 @@ struct LocalModelRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(option.name).font(.body.weight(.medium))
-                    Text("\(option.size) · \(option.note)")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: option.category.icon)
+                    .font(.subheadline)
+                    .foregroundStyle(.cyan)
+                    .frame(width: 22)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(option.name)
+                            .font(.body.weight(.medium))
+                        if isSelected, store.state(for: option) == .ready {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.cyan)
+                        }
+                    }
+                    Text(option.note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if isSelected, store.state(for: option) == .ready {
-                    Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)
+                    HStack(spacing: 6) {
+                        Text(option.size)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        if option.supportsVision {
+                            Text("Vision")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.cyan)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.cyan.opacity(0.15), in: Capsule())
+                        }
+                    }
                 }
             }
             switch store.state(for: option) {
@@ -105,6 +155,7 @@ struct LocalModelRow: View {
             }
         }
         .padding(.vertical, 4)
+        .listRowBackground(isSelected ? Color.cyan.opacity(0.06) : Color.clear)
     }
 
     private var useTitle: String {

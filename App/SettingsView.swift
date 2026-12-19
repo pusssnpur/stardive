@@ -16,6 +16,28 @@ struct SettingsView: View {
                     Label("Keys are stored in this iPhone’s Keychain.", systemImage: "lock.fill")
                 }
 
+                Section("Integrations") {
+                    NavigationLink {
+                        GitHubView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(Color.gray.opacity(0.55), in: .rect(cornerRadius: 9))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("GitHub")
+                                Text("Repositories, READMEs, issues and code uploads")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 5)
+                    }
+                    .accessibilityIdentifier("github-integration")
+                }
+
                 OnDeviceSection()
 
                 LocalAISection()
@@ -275,19 +297,25 @@ private struct OnDeviceSection: View {
 }
 
 /// Local llama.cpp models for iPhones that do not support Apple Intelligence. The user
-/// downloads one or more GGUF files once; after that actions run offline with no key.
+/// downloads and switches models in the Models tab; this is a summary of what is selected.
 private struct LocalAISection: View {
+    @ObservedObject private var store = LocalModelStore.shared
+
     var body: some View {
-        ForEach(ModelCategory.allCases) { category in
-            Section {
-                ForEach(LocalModelCatalog.options(for: category)) { option in
-                    LocalModelRow(option: option)
+        Section {
+            ForEach(ModelCategory.allCases) { category in
+                LabeledContent {
+                    Text(store.selectedOption(for: category).name)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } label: {
+                    Label(category.title, systemImage: category.icon)
                 }
-            } header: {
-                Text("Local AI · \(category.title)")
-            } footer: {
-                Text(category.subtitle)
             }
+        } header: {
+            Text("Local AI")
+        } footer: {
+            Text("Runs small models on this iPhone with llama.cpp — no server, no API key, works offline. Download and switch models in the Models tab.")
         }
     }
 }
