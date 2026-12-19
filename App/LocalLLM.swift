@@ -40,9 +40,12 @@ final class LocalLLM: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .modelMissing: "the model file is missing"
-            case .mmprojMissing: "the vision projector file is missing"
-            case .loadFailed(let reason): reason
+            case .modelMissing:
+                return "the model file is missing"
+            case .mmprojMissing:
+                return "the vision projector file is missing"
+            case .loadFailed(let reason):
+                return reason
             case .decodeFailed(let code):
                 if code == -1 {
                     return "the local model rejected the prompt (llama.cpp code -1). Start a new chat and try again."
@@ -52,8 +55,9 @@ final class LocalLLM: @unchecked Sendable {
                 }
                 return "llama.cpp failed with code \(code)"
             case .contextFull:
-                "the local model's context is full. Start a new chat or pick a smaller prompt."
-            case .cancelled: "the local model was cancelled"
+                return "the local model's context is full. Start a new chat or pick a smaller prompt."
+            case .cancelled:
+                return "the local model was cancelled"
             }
         }
     }
