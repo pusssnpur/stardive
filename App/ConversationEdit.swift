@@ -18,7 +18,7 @@ enum ConversationEdit {
     @discardableResult
     static func dropOldAnswer(in conversation: inout Conversation) -> Bool {
         guard let index = conversation.messages.lastIndex(where: { $0.role == .user }) else { return false }
-        conversation.messages.removeSubrange(index.successor()...)
+        conversation.messages.removeSubrange((index + 1)...)
         return true
     }
 

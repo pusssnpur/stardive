@@ -63,7 +63,7 @@ final class ModelDownloadNotifier {
     }
 
     /// True when a notification's user info marks it as a model download result.
-    static func opensModels(userInfo: [AnyHashable: Any]) -> Bool {
+    nonisolated static func opensModels(userInfo: [AnyHashable: Any]) -> Bool {
         (userInfo[openModelsKey] as? Bool) == true
     }
 
