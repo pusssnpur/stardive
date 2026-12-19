@@ -248,96 +248,103 @@ struct ChatView: View {
     @State private var showingTalk = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                modelBar
-                modeBar
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            if controller.current.messages.isEmpty {
-                                emptyState
+        SidebarOverlay(isOpen: $showingHistory) {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    modelBar
+                    modeBar
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                if controller.current.messages.isEmpty {
+                                    emptyState
+                                }
+                                ForEach(controller.current.messages) { message in
+                                    bubble(message)
+                                }
                             }
-                            ForEach(controller.current.messages) { message in
-                                bubble(message)
-                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
+                        .onChange(of: controller.current.messages.last?.text) { _, _ in
+                            guard let last = controller.current.messages.last else { return }
+                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                        .onChange(of: controller.current.id) { _, _ in
+                            guard let last = controller.current.messages.last else { return }
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
                     }
-                    .onChange(of: controller.current.messages.last?.text) { _, _ in
-                        guard let last = controller.current.messages.last else { return }
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    if !controller.error.isEmpty {
+                        Text(controller.error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal)
+                            .padding(.bottom, 4)
                     }
-                    .onChange(of: controller.current.id) { _, _ in
-                        guard let last = controller.current.messages.last else { return }
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
-                }
-                if !controller.error.isEmpty {
-                    Text(controller.error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal)
-                        .padding(.bottom, 4)
-                }
-                if let pendingImage, let image = UIImage(data: pendingImage) {
-                    HStack {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 56, height: 56)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                        Text(controller.visionModel.name)
-                            .font(.caption)
+                    if let pendingImage, let image = UIImage(data: pendingImage) {
+                        HStack {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            Text(controller.visionModel.name)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Remove", systemImage: "xmark.circle.fill") {
+                                self.pendingImage = nil
+                                pickerItem = nil
+                            }
+                            .labelStyle(.iconOnly)
                             .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Remove", systemImage: "xmark.circle.fill") {
-                            self.pendingImage = nil
-                            pickerItem = nil
                         }
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
+                    inputBar
                 }
-                inputBar
-            }
-            .navigationTitle(controller.current.messages.isEmpty ? "Chat" : controller.current.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("History", systemImage: "sidebar.left") { showingHistory = true }
+                .navigationTitle(controller.current.messages.isEmpty ? "Chat" : controller.current.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("History", systemImage: "line.3.horizontal") { showingHistory = true }
+                    }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("New Chat", systemImage: "square.and.pencil") { controller.newConversation() }
+                        Button("Models", systemImage: "cube") { showingModels = true }
+                    }
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("New Chat", systemImage: "square.and.pencil") { controller.newConversation() }
-                    Button("Models", systemImage: "cube") { showingModels = true }
+                .sheet(isPresented: $showingModels) {
+                    LocalModelPicker(category: .chat)
                 }
-            }
-            .sheet(isPresented: $showingHistory) {
-                ConversationListView(
-                    store: controller.store,
-                    currentID: controller.current.id,
-                    newTitle: "New Chat",
-                    onNew: { controller.newConversation() },
-                    onSelect: { controller.open($0) },
-                    onDelete: { controller.delete($0) }
-                )
-            }
-            .sheet(isPresented: $showingModels) {
-                LocalModelPicker(category: .chat)
-            }
-            .fullScreenCover(isPresented: $showingTalk) {
-                TalkModeView()
-            }
-            .onChange(of: pickerItem) { _, item in
-                Task {
-                    if let data = try? await item?.loadTransferable(type: Data.self) {
-                        pendingImage = data
+                .fullScreenCover(isPresented: $showingTalk) {
+                    TalkModeView()
+                }
+                .onChange(of: pickerItem) { _, item in
+                    Task {
+                        if let data = try? await item?.loadTransferable(type: Data.self) {
+                            pendingImage = data
+                        }
                     }
                 }
             }
+        } sidebar: {
+            HistorySidebar(
+                store: controller.store,
+                currentID: controller.current.id,
+                newTitle: "New Chat",
+                onNew: {
+                    controller.newConversation()
+                    showingHistory = false
+                },
+                onSelect: {
+                    controller.open($0)
+                    showingHistory = false
+                },
+                onDelete: { controller.delete($0) }
+            )
         }
     }
 
@@ -458,21 +465,22 @@ struct ChatView: View {
     private var inputBar: some View {
         HStack(spacing: 8) {
             PhotosPicker(selection: $pickerItem, matching: .images) {
-                Image(systemName: "photo")
+                Image(systemName: "plus")
                     .font(.body.weight(.medium))
                     .frame(width: 38, height: 38)
-                    .background(.white.opacity(0.08), in: Circle())
+                    .background(Color(.secondarySystemBackground), in: Circle())
             }
             .accessibilityLabel("Attach photo")
             TextField("Ask anything…", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
-                .padding(10)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
                 .disabled(controller.isGenerating)
-            Button("Talk", systemImage: "waveform") { showingTalk = true }
+            Button("Talk", systemImage: "mic") { showingTalk = true }
                 .labelStyle(.iconOnly)
                 .frame(width: 38, height: 38)
-                .background(.white.opacity(0.08), in: Circle())
+                .background(Color(.secondarySystemBackground), in: Circle())
                 .accessibilityLabel("Talk mode")
             if controller.isGenerating {
                 Button("Stop", systemImage: "stop.fill") { controller.stop() }
@@ -491,7 +499,8 @@ struct ChatView: View {
                 }
                 .labelStyle(.iconOnly)
                 .frame(width: 38, height: 38)
-                .background(.cyan.opacity(0.75), in: Circle())
+                .background(Color(.label), in: Circle())
+                .foregroundStyle(Color(.systemBackground))
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImage == nil)
             }
         }

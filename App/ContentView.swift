@@ -233,8 +233,11 @@ struct ModelPickers: View {
             return LocalActionModel.unavailableMessage
                 ?? "Actions are decided on this iPhone with a local model — nothing about the screen leaves the phone. Expect plainer answers than the cloud models."
         }
+        let action = session.actionChoice == .automatic
+            ? "Actions use your local AI model when no OpenRouter key is set. "
+            : ""
         switch session.voiceChoice {
-        case .automatic: return "Automatic uses Soniox when a key is available, otherwise Apple Speech."
+        case .automatic: return action + "Automatic uses Soniox when a key is available, otherwise Apple Speech."
         case .apple: return "Apple Speech uses on-device recognition when available."
         case .soniox: return "Live transcription with your Soniox key."
         case .openRouter(let model):

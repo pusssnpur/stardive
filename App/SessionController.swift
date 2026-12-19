@@ -21,7 +21,7 @@ final class SessionController: ObservableObject {
         var description: String {
             switch self {
             case .microphoneDenied: "Microphone access was denied."
-            case .noModelKey: "Add an OpenRouter API key in Settings to start."
+            case .noModelKey: "Download a local AI model in the Models tab to start. You can also add an OpenRouter API key in Settings."
             case .missingKey(let provider): "Missing \(provider) API key. Add it in Settings or choose another model."
             case .onDeviceUnavailable(let message): message
             }
@@ -261,11 +261,19 @@ final class SessionController: ObservableObject {
             guard actionChoice == .automatic else { throw Failure.missingKey("OpenRouter") }
             primary = SecretStore.get(.cerebras).map { RetryingActionModel(logged(ChatCompletionsActionModel.inkling(apiKey: $0))) }
             secondary = SecretStore.get(.gmi).map { logged(ChatCompletionsActionModel.terra(apiKey: $0)) }
+            if primary == nil && secondary == nil, LocalActionModel.unavailableMessage == nil {
+                // No cloud key: use the local AI model on this iPhone.
+                return RetryingActionModel(logged(LocalActionModel()))
+            }
         }
         switch (primary, secondary) {
         case let (primary?, secondary?): return FallbackActionModel(primary: primary, secondary: secondary)
         case let (model?, nil), let (nil, model?): return model
-        case (nil, nil): throw Failure.noModelKey
+        case (nil, nil):
+            if LocalActionModel.unavailableMessage == nil {
+                return RetryingActionModel(logged(LocalActionModel()))
+            }
+            throw Failure.noModelKey
         }
     }
 

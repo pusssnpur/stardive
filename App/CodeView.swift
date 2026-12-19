@@ -105,8 +105,8 @@ final class CodeController: ObservableObject {
     @Published var current = Conversation(title: "New Build")
     @Published var isGenerating = false
     @Published var error = ""
-    @Published var previewHTML = ""
-    @Published var showingPreview = false
+    @Published var showingArtifacts = false
+    @Published var openArtifact: Artifact?
     @Published var mode: CodeMode {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "codeMode") }
     }
@@ -210,6 +210,10 @@ final class CodeController: ObservableObject {
             self.finish(assistant.id)
             if is3D, !Task.isCancelled, let code = scultaCode(from: finished) {
                 self.renderModel(code: code, view: "quad", showSheet: true)
+            } else if !is3D, !Task.isCancelled {
+                for html in htmlBlocks(from: finished) {
+                    _ = self.makeArtifact(html: html)
+                }
             }
         }
         return true
@@ -264,9 +268,12 @@ final class CodeController: ObservableObject {
         isGenerating = false
     }
 
-    func preview(_ html: String) {
-        previewHTML = html
-        showingPreview = true
+    func makeArtifact(html: String) -> Artifact {
+        ArtifactStore.shared.save(title: artifactTitle(from: html), html: html)
+    }
+
+    func showArtifact(html: String) {
+        openArtifact = makeArtifact(html: html)
     }
 
     private static let fallbackSpec = """
@@ -310,85 +317,93 @@ struct CodeView: View {
     @State private var showingHistory = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                modelBar
-                modeBar
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            if controller.current.messages.isEmpty {
-                                emptyState
+        SidebarOverlay(isOpen: $showingHistory) {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    modelBar
+                    modeBar
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 14) {
+                                if controller.current.messages.isEmpty {
+                                    emptyState
+                                }
+                                ForEach(controller.current.messages) { message in
+                                    messageView(message)
+                                }
                             }
-                            ForEach(controller.current.messages) { message in
-                                messageView(message)
-                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, 12)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 12)
+                        .onChange(of: controller.current.messages.last?.text) { _, _ in
+                            guard let last = controller.current.messages.last else { return }
+                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
                     }
-                    .onChange(of: controller.current.messages.last?.text) { _, _ in
-                        guard let last = controller.current.messages.last else { return }
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    if !controller.error.isEmpty {
+                        Text(controller.error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal)
+                            .padding(.bottom, 4)
+                    }
+                    inputBar
+                }
+                .navigationTitle(controller.current.messages.isEmpty ? "Code" : controller.current.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("History", systemImage: "line.3.horizontal") { showingHistory = true }
+                    }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Artifacts", systemImage: "square.on.square") { controller.showingArtifacts = true }
+                        Button("New Build", systemImage: "square.and.pencil") { controller.newConversation() }
+                        Button("Models", systemImage: "cube") { showingModels = true }
                     }
                 }
-                if !controller.error.isEmpty {
-                    Text(controller.error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal)
-                        .padding(.bottom, 4)
-                }
-                inputBar
-            }
-            .navigationTitle(controller.current.messages.isEmpty ? "Code" : controller.current.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("History", systemImage: "sidebar.left") { showingHistory = true }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("New Build", systemImage: "square.and.pencil") { controller.newConversation() }
-                    Button("Models", systemImage: "cube") { showingModels = true }
-                }
-            }
-            .background(
-                ScultaWebHost()
-                    .frame(width: 1, height: 1)
-                    .opacity(0.001)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            )
-            .sheet(isPresented: $showingHistory) {
-                ConversationListView(
-                    store: controller.store,
-                    currentID: controller.current.id,
-                    newTitle: "New Build",
-                    onNew: { controller.newConversation() },
-                    onSelect: { controller.open($0) },
-                    onDelete: { controller.delete($0) }
+                .background(
+                    ScultaWebHost()
+                        .frame(width: 1, height: 1)
+                        .opacity(0.001)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 )
-            }
-            .sheet(isPresented: $showingModels) {
-                LocalModelPicker(category: .code)
-            }
-            .sheet(isPresented: $controller.showingModelPreview) {
-                ScultaPreviewSheet(controller: controller)
-            }
-            .sheet(isPresented: $controller.showingPreview) {
-                NavigationStack {
-                    HTMLPreview(html: controller.previewHTML)
-                        .ignoresSafeArea(edges: .bottom)
-                        .navigationTitle("Preview")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { controller.showingPreview = false }
+                .sheet(isPresented: $showingModels) {
+                    LocalModelPicker(category: .code)
+                }
+                .sheet(isPresented: $controller.showingArtifacts) {
+                    ArtifactListView()
+                }
+                .sheet(item: $controller.openArtifact) { artifact in
+                    NavigationStack {
+                        ArtifactDetailView(artifact: artifact)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { controller.openArtifact = nil }
+                                }
                             }
-                        }
+                    }
+                }
+                .sheet(isPresented: $controller.showingModelPreview) {
+                    ScultaPreviewSheet(controller: controller)
                 }
             }
+        } sidebar: {
+            HistorySidebar(
+                store: controller.store,
+                currentID: controller.current.id,
+                newTitle: "New Build",
+                onNew: {
+                    controller.newConversation()
+                    showingHistory = false
+                },
+                onSelect: {
+                    controller.open($0)
+                    showingHistory = false
+                },
+                onDelete: { controller.delete($0) }
+            )
         }
     }
 
@@ -487,8 +502,8 @@ struct CodeView: View {
                         CodeBlockView(
                             language: language,
                             code: content,
-                            onPreview: {
-                                controller.preview(content)
+                            onArtifact: {
+                                controller.showArtifact(html: content)
                             },
                             in3DMode: controller.mode == .model3d,
                             onRender3D: {
@@ -532,11 +547,11 @@ struct CodeView: View {
     }
 }
 
-/// One code block with a copy button, and a preview button when it is HTML.
+/// One code block with a copy button, and an artifact button when it is HTML.
 struct CodeBlockView: View {
     let language: String?
     let code: String
-    let onPreview: () -> Void
+    let onArtifact: () -> Void
     var in3DMode: Bool = false
     var onRender3D: (() -> Void)? = nil
     @State private var copied = false
@@ -563,7 +578,7 @@ struct CodeBlockView: View {
                         .font(.caption)
                         .accessibilityLabel("View 3D model")
                 } else if isHTML {
-                    Button("Preview", systemImage: "play.rectangle") { onPreview() }
+                    Button("Artifact", systemImage: "square.on.square") { onArtifact() }
                         .font(.caption)
                 }
                 Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
