@@ -312,6 +312,7 @@ final class CodeController: ObservableObject {
 
 struct CodeView: View {
     @StateObject private var controller = CodeController()
+    @ObservedObject private var inbox = ContextInbox.shared
     @State private var draft = ""
     @State private var showingModels = false
     @State private var showingHistory = false
@@ -409,6 +410,14 @@ struct CodeView: View {
                 onDelete: { controller.delete($0) }
             )
         }
+        .onAppear { consumeContext() }
+        .onChange(of: inbox.codeRequest) { _, _ in consumeContext() }
+    }
+
+    private func consumeContext() {
+        guard let request = inbox.codeRequest else { return }
+        draft = request.text
+        inbox.codeRequest = nil
     }
 
     private var modelBar: some View {

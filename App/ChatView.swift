@@ -240,6 +240,7 @@ final class ChatController: ObservableObject {
 struct ChatView: View {
     @StateObject private var controller = ChatController()
     @ObservedObject private var store = LocalModelStore.shared
+    @ObservedObject private var inbox = ContextInbox.shared
     @State private var draft = ""
     @State private var pendingImage: Data?
     @State private var pickerItem: PhotosPickerItem?
@@ -346,6 +347,14 @@ struct ChatView: View {
                 onDelete: { controller.delete($0) }
             )
         }
+        .onAppear { consumeContext() }
+        .onChange(of: inbox.chatRequest) { _, _ in consumeContext() }
+    }
+
+    private func consumeContext() {
+        guard let request = inbox.chatRequest else { return }
+        draft = request.text
+        inbox.chatRequest = nil
     }
 
     private var modelBar: some View {

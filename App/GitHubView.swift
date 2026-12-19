@@ -184,15 +184,27 @@ struct GitHubView: View {
     }
 }
 
-/// One repository: its README and open issues, with a composer for a new issue.
+/// One repository: its files, README and open issues, with a composer for a new issue.
 struct GitHubRepoView: View {
     let repo: GitHubRepo
     let token: String
     @State private var readme: String?
     @State private var issues: [GitHubIssue] = []
+    @State private var entries: [GitHubContentItem] = []
+    @State private var currentPath = ""
     @State private var isLoading = false
+    @State private var isLoadingFiles = false
     @State private var error = ""
+    @State private var filesError = ""
     @State private var showingNewIssue = false
+    @State private var selectedFile: GitHubContentItem?
+
+    private var sortedEntries: [GitHubContentItem] {
+        entries.sorted { first, second in
+            if first.isDirectory != second.isDirectory { return first.isDirectory }
+            return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
+        }
+    }
 
     var body: some View {
         List {
@@ -233,6 +245,97 @@ struct GitHubRepoView: View {
                     ErrorNotice(message: error, title: "GitHub") { self.error = "" }
                 }
                 .listRowBackground(Color.clear)
+            }
+
+            Section {
+                if !filesError.isEmpty {
+                    ErrorNotice(message: filesError) { self.filesError = "" }
+                }
+                if !currentPath.isEmpty {
+                    Button {
+                        Task { await loadFiles(at: parentPath(of: currentPath)) }
+                    } label: {
+                        Label(
+                            "Up to \(parentPath(of: currentPath).isEmpty ? repo.name : parentPath(of: currentPath))",
+                            systemImage: "arrow.up.left"
+                        )
+                        .font(.subheadline)
+                    }
+                    .disabled(isLoadingFiles)
+                    .accessibilityIdentifier("github-files-up")
+                }
+                if isLoadingFiles && entries.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading files…").foregroundStyle(.secondary)
+                    }
+                } else if entries.isEmpty && filesError.isEmpty {
+                    Text("This folder is empty.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(sortedEntries) { item in
+                        if item.isDirectory {
+                            Button {
+                                Task { await loadFiles(at: item.path) }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "folder.fill")
+                                        .foregroundStyle(.cyan)
+                                    Text(item.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isLoadingFiles)
+                        } else {
+                            Button {
+                                selectedFile = item
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "doc.text")
+                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        if let size = item.size {
+                                            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: size), countStyle: .file))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("github-file-\(item.path)")
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Label("Files", systemImage: "folder")
+                    Spacer()
+                    Text(currentPath.isEmpty ? repo.defaultBranch : currentPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } footer: {
+                Text("Files and folders on \(repo.defaultBranch). Open a text file to preview it or send it to Chat or Code.")
             }
 
             Section("README") {
@@ -286,13 +389,50 @@ struct GitHubRepoView: View {
                     .accessibilityIdentifier("github-new-issue")
             }
         }
-        .task(id: repo.id) { await load() }
-        .refreshable { await load() }
+        .task(id: repo.id) {
+            await load()
+            await loadFiles(at: "")
+        }
+        .refreshable {
+            await load()
+            await loadFiles(at: currentPath)
+        }
         .sheet(isPresented: $showingNewIssue) {
             GitHubNewIssueView(repo: repo, token: token) { issue in
                 issues.insert(issue, at: 0)
             }
         }
+        .sheet(item: $selectedFile) { item in
+            GitHubFileView(repo: repo, path: item.path, token: token)
+        }
+    }
+
+    private func parentPath(of path: String) -> String {
+        let parts = path.split(separator: "/")
+        return parts.dropLast().map(String.init).joined(separator: "/")
+    }
+
+    @MainActor private func loadFiles(at path: String) async {
+        guard !isLoadingFiles else { return }
+        isLoadingFiles = true
+        filesError = ""
+        do {
+            let contents = try await GitHubClient(token: token).contents(
+                owner: repo.owner.login, repo: repo.name, path: path, branch: repo.defaultBranch
+            )
+            switch contents {
+            case .directory(let items):
+                currentPath = path
+                entries = items
+            case .file:
+                filesError = "This is a file, not a folder."
+            }
+        } catch {
+            if !Task.isCancelled {
+                filesError = GitHubController.message(for: error)
+            }
+        }
+        isLoadingFiles = false
     }
 
     private func issueRow(_ issue: GitHubIssue) -> some View {
@@ -328,6 +468,136 @@ struct GitHubRepoView: View {
             let (loadedReadme, loadedIssues) = try await (readmeTask, issuesTask)
             readme = loadedReadme
             issues = loadedIssues
+        } catch {
+            if !Task.isCancelled {
+                self.error = GitHubController.message(for: error)
+            }
+        }
+        isLoading = false
+    }
+}
+
+/// Previews one text file from a repository and sends its contents to Chat or Code.
+struct GitHubFileView: View {
+    let repo: GitHubRepo
+    let path: String
+    let token: String
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var inbox = ContextInbox.shared
+    @State private var file: GitHubFileContent?
+    @State private var isLoading = false
+    @State private var error = ""
+
+    private var title: String {
+        path.split(separator: "/").last.map(String.init) ?? path
+    }
+
+    private var fullText: String? {
+        file.flatMap { GitHubClient.text(from: $0) }
+    }
+
+    private var previewText: String? {
+        guard let text = fullText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        return text.count > 2_000 ? String(text.prefix(2_000)) + "\n…" : text
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if isLoading && file == nil {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Loading file…").foregroundStyle(.secondary)
+                        }
+                    } else if !error.isEmpty {
+                        ErrorNotice(message: error) { self.error = "" }
+                    } else if let text = fullText {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(repo.fullName)/\(path)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            if let size = file?.size {
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: size), countStyle: .file))
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        if let preview = previewText {
+                            Text(preview)
+                                .font(.system(.footnote, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                        } else {
+                            Text("This file is empty.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 10) {
+                            Button {
+                                inbox.sendToChat(GitHubFileContext.text(
+                                    repo: repo.fullName, path: path, content: text
+                                ))
+                                dismiss()
+                            } label: {
+                                Label("Send to Chat", systemImage: "bubble.left.and.bubble.right")
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.cyan)
+                            .accessibilityIdentifier("github-file-chat")
+                            Button {
+                                inbox.sendToCode(GitHubFileContext.text(
+                                    repo: repo.fullName, path: path, content: text
+                                ))
+                                dismiss()
+                            } label: {
+                                Label("Send to Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.cyan)
+                            .accessibilityIdentifier("github-file-code")
+                        }
+                    } else if file != nil {
+                        Text("This file is not plain text, so there is no preview.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(18)
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    @MainActor private func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        error = ""
+        do {
+            let contents = try await GitHubClient(token: token).contents(
+                owner: repo.owner.login, repo: repo.name, path: path, branch: repo.defaultBranch
+            )
+            switch contents {
+            case .file(let loaded):
+                file = loaded
+            case .directory:
+                error = "This is a folder, not a file."
+            }
         } catch {
             if !Task.isCancelled {
                 self.error = GitHubController.message(for: error)

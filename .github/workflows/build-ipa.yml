@@ -92,6 +92,7 @@ jobs:
 
           Includes:
           - GitHub integration with repositories, READMEs, issues and code upload
+          - Repository file browser with text previews and Send to Chat or Code
           - Pull request creation from the Code tab with multiple files and a new branch
           - Model speed benchmarks showing tokens per second, first token time and memory used
           - 13 more local vision, chat and code models with a searchable picker

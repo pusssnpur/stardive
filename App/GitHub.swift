@@ -141,6 +141,47 @@ struct GitHubPullRequest: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// One folder or file in a repository directory.
+struct GitHubContentItem: Codable, Identifiable, Hashable, Sendable {
+    let type: String
+    let name: String
+    let path: String
+    let size: Int?
+    let sha: String?
+    let htmlURL: URL?
+    let downloadURL: URL?
+
+    var id: String { path }
+    var isDirectory: Bool { type == "dir" }
+    var isFile: Bool { type == "file" }
+
+    enum CodingKeys: String, CodingKey {
+        case type, name, path, size, sha
+        case htmlURL = "html_url"
+        case downloadURL = "download_url"
+    }
+}
+
+/// One file from the GitHub contents API, with its encoded contents.
+struct GitHubFileContent: Decodable, Equatable, Sendable {
+    let content: String?
+    let encoding: String?
+    let size: Int?
+}
+
+/// What the contents API returned for a path: a folder listing or a file.
+enum GitHubContents: Sendable {
+    case directory([GitHubContentItem])
+    case file(GitHubFileContent)
+}
+
+/// The text passed into the Chat or Code tab as context from a GitHub file.
+enum GitHubFileContext {
+    static func text(repo: String, path: String, content: String) -> String {
+        "File: \(repo)/\(path)\n\n```\n\(content)\n```"
+    }
+}
+
 enum GitHubJSON {
     static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
@@ -441,6 +482,37 @@ struct GitHubClient: Sendable {
         try? GitHubJSON.decoder().decode(BranchRef.self, from: data).object.sha
     }
 
+    static func directoryItems(from data: Data) -> [GitHubContentItem]? {
+        guard let items = try? GitHubJSON.decoder().decode([GitHubContentItem].self, from: data) else {
+            return nil
+        }
+        return items.filter { $0.isDirectory || $0.isFile }
+    }
+
+    static func fileContent(from data: Data) -> GitHubFileContent? {
+        try? GitHubJSON.decoder().decode(GitHubFileContent.self, from: data)
+    }
+
+    static func text(from file: GitHubFileContent) -> String? {
+        guard let content = file.content else { return nil }
+        let data: Data
+        if file.encoding == "base64" {
+            let cleaned = content
+                .replacingOccurrences(of: "\n", with: "")
+                .replacingOccurrences(of: "\r", with: "")
+            guard let raw = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters) else {
+                return nil
+            }
+            data = raw
+        } else {
+            return content.contains("\u{0}") ? nil : content
+        }
+        guard let text = String(data: data, encoding: .utf8), !text.contains("\u{0}") else {
+            return nil
+        }
+        return text
+    }
+
     // MARK: - Calls
 
     func user() async throws -> GitHubUser {
@@ -474,6 +546,19 @@ struct GitHubClient: Sendable {
             throw GitHubError.invalidResponse
         }
         return issues
+    }
+
+    func contents(owner: String, repo: String, path: String, branch: String) async throws -> GitHubContents {
+        let data = try await send(Self.contentsRequest(
+            token: token, owner: owner, repo: repo, path: path, branch: branch
+        ))
+        if let items = Self.directoryItems(from: data) {
+            return .directory(items)
+        }
+        if let file = Self.fileContent(from: data) {
+            return .file(file)
+        }
+        throw GitHubError.invalidResponse
     }
 
     func createIssue(owner: String, repo: String, title: String, body: String) async throws -> GitHubIssue {

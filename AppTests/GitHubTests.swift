@@ -118,6 +118,42 @@ final class GitHubTests: XCTestCase {
         )
     }
 
+    func testRepositoryFilesListAndPreview() throws {
+        let request = GitHubClient.contentsRequest(
+            token: "example-token", owner: "acme", repo: "stardive", path: "", branch: "main"
+        )
+        XCTAssertEqual(request.url?.path, "/repos/acme/stardive/contents")
+        let query = URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(query.first { $0.name == "ref" }?.value, "main")
+
+        let directory = Data(#"""
+        [{"type":"dir","name":"Sources","path":"Sources","sha":"a"},
+         {"type":"file","name":"README.md","path":"README.md","size":123,"sha":"b",
+          "html_url":"https://github.com/acme/stardive/blob/main/README.md",
+          "download_url":"https://raw.githubusercontent.com/acme/stardive/main/README.md"},
+         {"type":"symlink","name":"link","path":"link"}]
+        """#.utf8)
+        let items = try XCTUnwrap(GitHubClient.directoryItems(from: directory))
+        XCTAssertEqual(items.map(\.name), ["Sources", "README.md"])
+        XCTAssertTrue(items[0].isDirectory)
+        XCTAssertTrue(items[1].isFile)
+        XCTAssertEqual(items[1].size, 123)
+
+        let content = Data("print(1)\n".utf8).base64EncodedString()
+        let fileData = Data(#"{"type":"file","name":"main.py","path":"main.py","content":"\#(content)","encoding":"base64","size":9}"#.utf8)
+        let file = try XCTUnwrap(GitHubClient.fileContent(from: fileData))
+        XCTAssertEqual(GitHubClient.text(from: file), "print(1)\n")
+        XCTAssertNil(GitHubClient.text(from: GitHubFileContent(
+            content: "AAEC", encoding: "base64", size: 3
+        )))
+
+        let context = GitHubFileContext.text(
+            repo: "acme/stardive", path: "main.py", content: "print(1)"
+        )
+        XCTAssertTrue(context.contains("acme/stardive/main.py"))
+        XCTAssertTrue(context.contains("print(1)"))
+    }
+
     func testSuggestedPushDestination() {
         XCTAssertEqual(GitHubPushDraft.suggestedPath(code: "<!doctype html><html></html>", language: nil), "index.html")
         XCTAssertEqual(GitHubPushDraft.suggestedPath(code: "print(1)", language: "python"), "main.py")
