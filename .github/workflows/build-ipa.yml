@@ -86,7 +86,8 @@ jobs:
           set -euo pipefail
           TAG="${RELEASE_TAG_INPUT:-}"
           if [ -z "$TAG" ]; then TAG="$DEFAULT_RELEASE_TAG"; fi
-          cp Stardive-unsigned.ipa stardive-unsigned.ipa
+          mkdir -p release
+          cp Stardive-unsigned.ipa release/stardive-unsigned.ipa
           NOTES=$(cat <<'EOF'
           Unsigned IPA.
 
@@ -103,9 +104,9 @@ jobs:
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" stardive-unsigned.ipa --clobber
+            gh release upload "$TAG" release/stardive-unsigned.ipa --clobber
           else
-            gh release create "$TAG" stardive-unsigned.ipa \
+            gh release create "$TAG" release/stardive-unsigned.ipa \
               --target "$GITHUB_SHA" \
               --title "Stardive $TAG" \
               --notes "$NOTES
