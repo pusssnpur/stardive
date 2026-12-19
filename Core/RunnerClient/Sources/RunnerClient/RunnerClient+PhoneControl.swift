@@ -154,7 +154,7 @@ extension RunnerClient: PhoneControl {
         var refusal: RunnerError?
         for id in ids {
             do {
-                try await launch(bundleID: id)
+                try await launch(id)
                 return
             } catch RunnerError.phoneLocked {
                 throw RunnerError.phoneLocked
