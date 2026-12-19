@@ -284,7 +284,7 @@ public actor AgentLoop {
         case .scrollUp:
             runOnPhone(.swipe(.down), heard: heard)
         case .openApp(let name):
-            runOnPhone(.open(name), heard: heard)
+            runOnPhone(.open(app: name), heard: heard)
         }
     }
 

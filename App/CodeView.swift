@@ -491,12 +491,14 @@ struct CodeView: View {
             }
             .id(message.id)
         } else {
+            let parts = parseCodeParts(message.text)
+            let pushFiles = GitHubPushDraft.files(from: parts)
             VStack(alignment: .leading, spacing: 10) {
                 if message.text.isEmpty {
                     Text(controller.isGenerating ? "Working…" : "")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(Array(parseCodeParts(message.text).enumerated()), id: \.offset) { _, part in
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                     switch part.kind {
                     case .text(let text):
                         Text(text)
@@ -514,7 +516,7 @@ struct CodeView: View {
                                 controller.renderModel(code: content, view: "quad", showSheet: true)
                             },
                             onGitHub: {
-                                gitHubDraft = GitHubPushDraft(code: content, language: language)
+                                gitHubDraft = GitHubPushDraft(files: pushFiles, language: language)
                             }
                         )
                     }

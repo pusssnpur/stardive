@@ -3,6 +3,7 @@ import SwiftUI
 struct ModelsHubView: View {
     @EnvironmentObject private var session: SessionController
     @ObservedObject private var store = LocalModelStore.shared
+    @ObservedObject private var benchmarks = LocalBenchmarkStore.shared
     @State private var showingSettings = false
     @State private var query = ""
 
@@ -46,6 +47,37 @@ struct ModelsHubView: View {
                         } footer: {
                             Text(category.subtitle)
                         }
+                    }
+                }
+
+                if !benchmarks.ranked.isEmpty {
+                    Section {
+                        ForEach(benchmarks.ranked) { entry in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: entry.option.category.icon)
+                                        .font(.caption)
+                                        .foregroundStyle(.cyan)
+                                    Text(entry.option.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    StatusPill(text: entry.result.tokensPerSecondText, color: .cyan)
+                                }
+                                Text(entry.result.rowSummary)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                Text("\(entry.result.tokens) tokens · \(entry.result.date.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } header: {
+                        Label("Benchmarks", systemImage: "speedometer")
+                    } footer: {
+                        Text("Fastest first, measured on this iPhone with a short fixed prompt.")
                     }
                 }
 
@@ -104,21 +136,31 @@ struct ModelsHubView: View {
                     .foregroundStyle(.cyan)
             }
             ForEach(ModelCategory.allCases) { category in
-                HStack(spacing: 10) {
-                    Image(systemName: category.icon)
-                        .font(.subheadline)
-                        .foregroundStyle(.cyan)
-                        .frame(width: 22)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(category.title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(store.selectedOption(for: category).name)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
+                let selected = store.selectedOption(for: category)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Image(systemName: category.icon)
+                            .font(.subheadline)
+                            .foregroundStyle(.cyan)
+                            .frame(width: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(category.title)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(selected.name)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        StatusPill(text: statusText(for: category), color: statusColor(for: category))
                     }
-                    Spacer(minLength: 8)
-                    StatusPill(text: statusText(for: category), color: statusColor(for: category))
+                    if let result = benchmarks.result(for: selected) {
+                        Label(result.rowSummary, systemImage: "speedometer")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .padding(.leading, 32)
+                    }
                 }
             }
         }

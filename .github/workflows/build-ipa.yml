@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish this build to (for example v1.1.0). Leave empty to build only."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 concurrency:
   group: build-ipa-${{ github.ref }}
@@ -59,3 +67,42 @@ jobs:
           name: build-log
           path: build.log
           if-no-files-found: ignore
+
+      - name: Publish the unsigned IPA to Releases
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) ||
+           (github.event_name == 'workflow_dispatch' && inputs.release_tag != ''))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          DEFAULT_RELEASE_TAG: v1.1.0
+        run: |
+          set -euo pipefail
+          TAG="${RELEASE_TAG_INPUT:-}"
+          if [ -z "$TAG" ]; then TAG="$DEFAULT_RELEASE_TAG"; fi
+          cp Stardive-unsigned.ipa stardive-unsigned.ipa
+          NOTES=$(cat <<'EOF'
+          Unsigned IPA.
+
+          Includes:
+          - GitHub integration with repositories, READMEs, issues and code upload
+          - Pull request creation from the Code tab with multiple files and a new branch
+          - Model speed benchmarks showing tokens per second, first token time and memory used
+          - 13 more local vision, chat and code models with a searchable picker
+          - A more robust llama.cpp server that sizes the context to the iPhone and recovers from memory errors
+          - Full error messages on every screen and in the Dynamic Island
+
+          This IPA is unsigned. Sign it with your own certificate before you install it on a device.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" stardive-unsigned.ipa --clobber
+          else
+            gh release create "$TAG" stardive-unsigned.ipa \
+              --target "$GITHUB_SHA" \
+              --title "Stardive $TAG" \
+              --notes "$NOTES
+
+          Build: commit ${GITHUB_SHA:0:7}, GitHub Actions run ${GITHUB_RUN_ID}."
+          fi

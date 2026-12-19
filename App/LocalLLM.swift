@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import LlamaSwift
 import UIKit
@@ -19,6 +20,14 @@ final class LocalLLM: @unchecked Sendable {
             self.role = role
             self.content = content
         }
+    }
+
+    /// What one benchmark run measured on this iPhone.
+    struct BenchmarkMetrics: Sendable {
+        let generatedTokens: Int
+        let firstTokenSeconds: Double
+        let totalSeconds: Double
+        let memoryBytes: UInt64
     }
 
     enum Failure: Error, LocalizedError {
@@ -174,6 +183,23 @@ final class LocalLLM: @unchecked Sendable {
         }
     }
 
+    /// Runs one short fixed prompt and measures how fast the model answers and how much
+    /// memory this iPhone uses while it is loaded.
+    func benchmark(modelPath: String, prompt: String, maxTokens: Int) async throws -> BenchmarkMetrics {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<BenchmarkMetrics, Error>) in
+            queue.async {
+                do {
+                    let metrics = try self.benchmarkSync(
+                        modelPath: modelPath, prompt: prompt, maxTokens: maxTokens
+                    )
+                    continuation.resume(returning: metrics)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     // MARK: - Async bridges
 
     private func generate(
@@ -271,10 +297,26 @@ final class LocalLLM: @unchecked Sendable {
         guard nCtx > 0 else { throw Failure.loadFailed("the model context is not ready") }
         installAbort(context, stop: stop)
 
-        var tokens = try prepareTokens(messages, vocab: vocab, maxTokens: maxTokens)
+        let tokens = try prepareTokens(messages, vocab: vocab, maxTokens: maxTokens)
         guard !tokens.isEmpty else { throw Failure.loadFailed("the prompt is empty") }
         clearMemory(context)
 
+        let promptLength = try decodePrompt(
+            context: context, tokens: tokens, nCtx: nCtx, stop: stop
+        )
+
+        try decodeTokens(
+            context: context, vocab: vocab, startPosition: llama_pos(promptLength),
+            maxTokens: maxTokens, temperature: temperature, stop: stop, onToken: onToken
+        )
+    }
+
+    /// Evaluates the prompt in batches. A full KV cache shortens the prompt once and retries
+    /// instead of failing the reply. Returns the final prompt length.
+    private func decodePrompt(
+        context: OpaquePointer, tokens initialTokens: [llama_token], nCtx: Int, stop: StopFlag
+    ) throws -> Int {
+        var tokens = initialTokens
         guard let batch = llama_batch_ext_init(context) else {
             throw Failure.loadFailed("could not create a batch")
         }
@@ -316,11 +358,7 @@ final class LocalLLM: @unchecked Sendable {
                 throw Failure.decodeFailed(result)
             }
         }
-
-        try decodeTokens(
-            context: context, vocab: vocab, startPosition: llama_pos(tokens.count),
-            maxTokens: maxTokens, temperature: temperature, stop: stop, onToken: onToken
-        )
+        return tokens.count
     }
 
     // MARK: - Vision generation
@@ -410,12 +448,76 @@ final class LocalLLM: @unchecked Sendable {
         )
     }
 
+    // MARK: - Benchmark
+
+    private func benchmarkSync(modelPath: String, prompt: String, maxTokens: Int) throws -> BenchmarkMetrics {
+        guard FileManager.default.fileExists(atPath: modelPath) else { throw Failure.modelMissing }
+        busy += 1
+        defer {
+            busy = max(0, busy - 1)
+            if busy == 0, let pending = pendingUnloadPath, pending == loadedPath {
+                pendingUnloadPath = nil
+                unload()
+            }
+        }
+        try loadIfNeeded(modelPath: modelPath, mmprojPath: nil)
+        guard let context, let vocab else { throw Failure.loadFailed("the model is not loaded") }
+        let nCtx = Int(loadedContextSize)
+        guard nCtx > 0 else { throw Failure.loadFailed("the model context is not ready") }
+        let stop = StopFlag()
+        installAbort(context, stop: stop)
+        clearMemory(context)
+
+        let tokens = try prepareTokens(
+            [Message(role: "user", content: prompt)], vocab: vocab, maxTokens: maxTokens
+        )
+        guard !tokens.isEmpty else { throw Failure.loadFailed("the prompt is empty") }
+
+        let start = ContinuousClock.now
+        let promptLength = try decodePrompt(context: context, tokens: tokens, nCtx: nCtx, stop: stop)
+        var firstToken: Duration?
+        let generated = try decodeTokens(
+            context: context, vocab: vocab, startPosition: llama_pos(promptLength),
+            maxTokens: maxTokens, temperature: 0.2, stop: stop, onToken: { _ in },
+            onFirstToken: { if firstToken == nil { firstToken = .now - start } }
+        )
+        let elapsed = ContinuousClock.now - start
+        let totalSeconds = max(0.001, Self.seconds(elapsed))
+        let firstSeconds = Self.seconds(firstToken ?? elapsed)
+        return BenchmarkMetrics(
+            generatedTokens: generated,
+            firstTokenSeconds: firstSeconds,
+            totalSeconds: totalSeconds,
+            memoryBytes: Self.memoryFootprint()
+        )
+    }
+
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    /// The memory this app is using on this iPhone right now, including the loaded model.
+    private static func memoryFootprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+        )
+        let result: kern_return_t = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), rebound, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
     // MARK: - Sampling
 
+    @discardableResult
     private func decodeTokens(
         context: OpaquePointer, vocab: OpaquePointer, startPosition: llama_pos,
-        maxTokens: Int, temperature: Float, stop: StopFlag, onToken: (String) -> Void
-    ) throws {
+        maxTokens: Int, temperature: Float, stop: StopFlag, onToken: (String) -> Void,
+        onFirstToken: (() -> Void)? = nil
+    ) throws -> Int {
         let nCtx = Int(loadedContextSize)
         guard let sampler = makeSampler(temperature: temperature) else {
             throw Failure.loadFailed("could not create a sampler")
@@ -433,6 +535,7 @@ final class LocalLLM: @unchecked Sendable {
             if stop.isStopped { throw Failure.cancelled }
             let token = llama_sampler_sample(sampler, context, -1)
             llama_sampler_accept(sampler, token)
+            if generated == 0 { onFirstToken?() }
             if llama_vocab_is_eog(vocab, token) { break }
             let piece = tokenText(token, vocab: vocab)
             if !piece.isEmpty { onToken(piece) }
@@ -449,14 +552,15 @@ final class LocalLLM: @unchecked Sendable {
             let result = llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch)
             switch result {
             case 0: break
-            case 1: return
+            case 1: return generated
             case 2:
                 if stop.isStopped { throw Failure.cancelled }
-                return
+                return generated
             default: throw Failure.decodeFailed(result)
             }
             position += 1
         }
+        return generated
     }
 
     private func makeSampler(temperature: Float) -> UnsafeMutablePointer<llama_sampler>? {

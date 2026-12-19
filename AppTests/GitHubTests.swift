@@ -107,6 +107,11 @@ final class GitHubTests: XCTestCase {
             GitHubError.from(status: 422, data: Data(#"{"message":"Validation Failed"}"#.utf8), headers: [:]),
             .validation("Validation Failed")
         )
+        let detailed = Data(#"{"message":"Validation Failed","errors":[{"message":"A pull request already exists"}]}"#.utf8)
+        XCTAssertEqual(
+            GitHubError.from(status: 422, data: detailed, headers: [:]),
+            .validation("A pull request already exists")
+        )
         XCTAssertEqual(
             GitHubError.from(status: 404, data: Data(), headers: [:]),
             .notFound
@@ -121,5 +126,65 @@ final class GitHubTests: XCTestCase {
         XCTAssertEqual(GitHubPushDraft.suggestedPath(code: "hello", language: nil), "main.txt")
         XCTAssertEqual(GitHubPushDraft.suggestedMessage(language: "html"), "Add html code from Stardive")
         XCTAssertEqual(GitHubPushDraft.suggestedMessage(language: nil), "Add code from Stardive")
+        XCTAssertEqual(GitHubPushDraft.suggestedBranchName(suffix: "abc123"), "stardive/code-abc123")
+        XCTAssertEqual(GitHubPushDraft.suggestedBranchName(suffix: "  "), "stardive/code-update")
+    }
+
+    func testFilesFromAReplyKeepEachCodeBlockWithAUniquePath() {
+        let parts = [
+            CodePart(kind: .text("Intro")),
+            CodePart(kind: .code(language: "html", content: "<html><body>One</body></html>")),
+            CodePart(kind: .code(language: "html", content: "<html><body>Two</body></html>")),
+            CodePart(kind: .code(language: "python", content: "print(1)")),
+            CodePart(kind: .text("Done")),
+        ]
+        let files = GitHubPushDraft.files(from: parts)
+        XCTAssertEqual(files.map(\.path), ["index.html", "index-2.html", "main.py"])
+        XCTAssertEqual(files.map(\.content), [
+            "<html><body>One</body></html>",
+            "<html><body>Two</body></html>",
+            "print(1)",
+        ])
+        XCTAssertTrue(files.allSatisfy { $0.include })
+        XCTAssertTrue(files.allSatisfy { !$0.id.uuidString.isEmpty })
+    }
+
+    func testPullRequestRequests() throws {
+        let ref = GitHubClient.gitRefRequest(
+            token: "example-token", owner: "acme", repo: "stardive", branch: "feature/new"
+        )
+        XCTAssertEqual(ref.httpMethod, "GET")
+        XCTAssertEqual(ref.url?.path, "/repos/acme/stardive/git/ref/heads/feature/new")
+        XCTAssertEqual(ref.value(forHTTPHeaderField: "Authorization"), "Bearer example-token")
+
+        let createRef = try GitHubClient.createRefRequest(
+            token: "example-token", owner: "acme", repo: "stardive",
+            name: "stardive/code-abc123", sha: "base-sha"
+        )
+        XCTAssertEqual(createRef.url?.path, "/repos/acme/stardive/git/refs")
+        XCTAssertEqual(createRef.httpMethod, "POST")
+        let refBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(createRef.httpBody)) as? [String: Any])
+        XCTAssertEqual(refBody["ref"] as? String, "refs/heads/stardive/code-abc123")
+        XCTAssertEqual(refBody["sha"] as? String, "base-sha")
+
+        let pull = try GitHubClient.createPullRequestRequest(
+            token: "example-token", owner: "acme", repo: "stardive",
+            title: "Add page", body: "Built with Stardive",
+            head: "stardive/code-abc123", base: "main"
+        )
+        XCTAssertEqual(pull.url?.path, "/repos/acme/stardive/pulls")
+        XCTAssertEqual(pull.httpMethod, "POST")
+        let pullBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(pull.httpBody)) as? [String: Any])
+        XCTAssertEqual(pullBody["title"] as? String, "Add page")
+        XCTAssertEqual(pullBody["body"] as? String, "Built with Stardive")
+        XCTAssertEqual(pullBody["head"] as? String, "stardive/code-abc123")
+        XCTAssertEqual(pullBody["base"] as? String, "main")
+
+        let refData = Data(#"{"ref":"refs/heads/main","object":{"sha":"base-sha","type":"commit"}}"#.utf8)
+        XCTAssertEqual(GitHubClient.branchSHA(from: refData), "base-sha")
+        let pullData = Data(#"{"id":9,"number":12,"title":"Add page","html_url":"https://github.com/acme/stardive/pull/12","state":"open"}"#.utf8)
+        let decoded = try GitHubJSON.decoder().decode(GitHubPullRequest.self, from: pullData)
+        XCTAssertEqual(decoded.number, 12)
+        XCTAssertEqual(decoded.htmlURL.absoluteString, "https://github.com/acme/stardive/pull/12")
     }
 }

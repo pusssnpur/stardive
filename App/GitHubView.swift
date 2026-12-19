@@ -411,11 +411,67 @@ struct GitHubNewIssueView: View {
     }
 }
 
-/// One code block ready to upload to GitHub.
+/// One file from a code reply that can be uploaded to GitHub.
+struct GitHubPushFile: Identifiable, Equatable {
+    let id: UUID
+    var path: String
+    let content: String
+    let language: String?
+    var include: Bool
+
+    init(id: UUID = UUID(), path: String, content: String, language: String? = nil, include: Bool = true) {
+        self.id = id
+        self.path = path
+        self.content = content
+        self.language = language
+        self.include = include
+    }
+}
+
+/// The code blocks from a reply, ready to upload to GitHub.
 struct GitHubPushDraft: Identifiable {
     let id = UUID()
-    let code: String
+    let files: [GitHubPushFile]
     let language: String?
+
+    init(files: [GitHubPushFile], language: String? = nil) {
+        self.files = files
+        self.language = language
+    }
+
+    init(code: String, language: String?) {
+        self.init(files: [
+            GitHubPushFile(
+                path: GitHubPushDraft.suggestedPath(code: code, language: language),
+                content: code,
+                language: language
+            )
+        ], language: language)
+    }
+
+    static func files(from parts: [CodePart]) -> [GitHubPushFile] {
+        var files: [GitHubPushFile] = []
+        var used: Set<String> = []
+        for part in parts {
+            guard case .code(let language, let content) = part.kind else { continue }
+            let name = uniquePath(suggestedPath(code: content, language: language), used: &used)
+            files.append(GitHubPushFile(path: name, content: content, language: language))
+        }
+        return files
+    }
+
+    static func uniquePath(_ path: String, used: inout Set<String>) -> String {
+        if used.insert(path.lowercased()).inserted { return path }
+        let ns = path as NSString
+        let ext = ns.pathExtension
+        let stem = ns.deletingPathExtension
+        var index = 2
+        while true {
+            let candidate = ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)"
+            if used.insert(candidate.lowercased()).inserted { return candidate }
+            index += 1
+        }
+    }
 
     static func suggestedPath(code: String, language: String?) -> String {
         let lang = (language ?? "").lowercased()
@@ -438,20 +494,32 @@ struct GitHubPushDraft: Identifiable {
         }
         return "Add code from Stardive"
     }
+
+    static func suggestedBranchName(suffix: String = String(UUID().uuidString.prefix(6)).lowercased()) -> String {
+        let cleaned = suffix.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "stardive/code-update" : "stardive/code-\(cleaned)"
+    }
 }
 
-/// Pushes a code block from the Code tab to a repository as a commit.
+/// Pushes one or more code blocks from the Code tab to a repository, optionally creating a
+/// new branch and opening a pull request.
 struct GitHubPushView: View {
     let draft: GitHubPushDraft
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = GitHubController()
     @State private var selectedRepoID: Int?
     @State private var branch = ""
-    @State private var path = ""
+    @State private var baseBranch = ""
+    @State private var newBranch = ""
+    @State private var files: [GitHubPushFile] = []
     @State private var message = ""
+    @State private var openPullRequest = false
+    @State private var pullRequestTitle = ""
+    @State private var pullRequestDescription = ""
     @State private var pushing = false
     @State private var error = ""
     @State private var resultURL: URL?
+    @State private var openedPullRequest: GitHubPullRequest?
     @State private var pushedRepoName = ""
     @State private var didPrepare = false
 
@@ -459,16 +527,89 @@ struct GitHubPushView: View {
         model.repos.first { $0.id == selectedRepoID }
     }
 
-    private var trimmedPath: String {
-        path.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var trimmedBranch: String {
+        branch.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedBaseBranch: String {
+        baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedNewBranch: String {
+        newBranch.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var trimmedMessage: String {
         message.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var trimmedBranch: String {
-        branch.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var trimmedPullRequestTitle: String {
+        pullRequestTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedPullRequestDescription: String {
+        pullRequestDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var includedFiles: [GitHubPushFile] {
+        files.compactMap { file in
+            let trimmed = file.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard file.include, !trimmed.isEmpty else { return nil }
+            var copy = file
+            copy.path = trimmed
+            return copy
+        }
+    }
+
+    private var filesProblem: String? {
+        let chosen = files.filter { $0.include }
+        if chosen.isEmpty { return "Choose at least one file to upload." }
+        let paths = chosen.map { $0.path.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if paths.contains(where: { $0.isEmpty }) { return "Every included file needs a path." }
+        let lower = paths.map { $0.lowercased() }
+        if Set(lower).count != lower.count { return "Two files share the same path." }
+        return nil
+    }
+
+    private var branchProblem: String? {
+        if openPullRequest {
+            if trimmedNewBranch.isEmpty { return "Enter a new branch name." }
+            if trimmedBaseBranch.isEmpty { return "Enter a base branch name." }
+            if trimmedNewBranch == trimmedBaseBranch {
+                return "Choose a new branch name that is different from the base branch."
+            }
+            if let problem = branchNameProblem(trimmedNewBranch) { return problem }
+            if trimmedPullRequestTitle.isEmpty { return "Enter a pull request title." }
+        } else {
+            if trimmedBranch.isEmpty { return "Enter a branch name." }
+            if let problem = branchNameProblem(trimmedBranch) { return problem }
+        }
+        return nil
+    }
+
+    private func branchNameProblem(_ name: String) -> String? {
+        if name.contains(where: { $0.isWhitespace }) { return "Branch names cannot contain spaces." }
+        if name.contains("..") { return "Branch names cannot contain two dots in a row." }
+        if name.hasPrefix("/") || name.hasSuffix("/") { return "Branch names cannot start or end with a slash." }
+        if name.contains("//") { return "Branch names cannot contain two slashes in a row." }
+        return nil
+    }
+
+    private var formProblem: String? {
+        if let filesProblem { return filesProblem }
+        if let branchProblem { return branchProblem }
+        if !openPullRequest, trimmedMessage.isEmpty { return "Enter a commit message." }
+        return nil
+    }
+
+    private var canPush: Bool {
+        model.token != nil && selectedRepo != nil && formProblem == nil && !pushing
+    }
+
+    private var commitMessage: String {
+        if !trimmedMessage.isEmpty { return trimmedMessage }
+        if !trimmedPullRequestTitle.isEmpty { return trimmedPullRequestTitle }
+        return "Update from Stardive"
     }
 
     var body: some View {
@@ -477,18 +618,18 @@ struct GitHubPushView: View {
                 if !model.isConnected {
                     GitHubSignInSection(model: model)
                 } else {
-                    if !model.error.isEmpty {
+                    if !model.error.isEmpty || !error.isEmpty {
                         Section {
-                            ErrorNotice(message: model.error, title: "GitHub") { model.clearError() }
+                            if !model.error.isEmpty {
+                                ErrorNotice(message: model.error, title: "GitHub") { model.clearError() }
+                            }
+                            if !error.isEmpty {
+                                ErrorNotice(message: error) { self.error = "" }
+                            }
                         }
                         .listRowBackground(Color.clear)
                     }
-                    if !error.isEmpty {
-                        Section {
-                            ErrorNotice(message: error) { self.error = "" }
-                        }
-                        .listRowBackground(Color.clear)
-                    }
+
                     Section("Destination") {
                         if model.isLoading && model.repos.isEmpty {
                             HStack(spacing: 10) {
@@ -506,45 +647,131 @@ struct GitHubPushView: View {
                                 }
                             }
                         }
-                        TextField("Branch", text: $branch)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        TextField("File path", text: $path)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                        if openPullRequest {
+                            TextField("Base branch", text: $baseBranch)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            TextField("New branch", text: $newBranch)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        } else {
+                            TextField("Branch", text: $branch)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
                     }
+
+                    Section {
+                        if files.isEmpty {
+                            Text("No code blocks in this reply.")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(files.indices, id: \.self) { index in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Toggle(isOn: $files[index].include) {
+                                    Text(files[index].path.isEmpty ? "File" : files[index].path)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                }
+                                if files[index].include {
+                                    TextField("File path", text: $files[index].path)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                    Text("\(files[index].content.utf8.count) bytes · \(files[index].language ?? "code")")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("Files")
+                            Spacer()
+                            Text("\(includedFiles.count) of \(files.count)").monospacedDigit()
+                        }
+                    } footer: {
+                        if let problem = filesProblem {
+                            Text(problem).foregroundStyle(.red)
+                        } else {
+                            Text("Choose one or more code blocks from this reply and set a path for each.")
+                        }
+                    }
+
                     Section("Commit") {
                         TextField("Commit message", text: $message)
+                        Toggle("Create a new branch and open a pull request", isOn: $openPullRequest)
+                        if openPullRequest {
+                            TextField("Pull request title", text: $pullRequestTitle)
+                            TextField("Pull request description", text: $pullRequestDescription, axis: .vertical)
+                                .lineLimit(4...10)
+                            if let problem = branchProblem {
+                                Text(problem)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                    }
+
+                    Section {
                         Button {
                             Task { await push() }
                         } label: {
                             HStack {
-                                Label("Push to GitHub", systemImage: "arrow.up.to.line")
+                                Label(
+                                    openPullRequest ? "Upload and Open Pull Request" : "Push to GitHub",
+                                    systemImage: openPullRequest ? "arrow.triangle.branch" : "arrow.up.to.line"
+                                )
                                 Spacer()
                                 if pushing { ProgressView() }
                             }
                         }
-                        .disabled(
-                            selectedRepo == nil || trimmedBranch.isEmpty
-                                || trimmedPath.isEmpty || trimmedMessage.isEmpty || pushing
-                        )
+                        .disabled(!canPush)
                         .accessibilityIdentifier("github-push")
-                    }
-                    if let resultURL {
-                        Section("Pushed") {
-                            Label("Pushed to \(pushedRepoName).", systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                            Link(destination: resultURL) {
-                                Label("Open commit on GitHub", systemImage: "arrow.up.right.square")
-                            }
+                        if let problem = formProblem {
+                            Text(problem)
+                                .font(.caption)
+                                .foregroundStyle(.red)
                         }
                     }
+
+                    if openedPullRequest != nil || resultURL != nil {
+                        Section {
+                            if let pull = openedPullRequest {
+                                Label("Opened pull request #\(pull.number) in \(pushedRepoName).", systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                                Link(destination: pull.htmlURL) {
+                                    Label("Open pull request on GitHub", systemImage: "arrow.up.right.square")
+                                }
+                            } else if let resultURL {
+                                Label("Pushed to \(pushedRepoName).", systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                                Link(destination: resultURL) {
+                                    Label("Open on GitHub", systemImage: "arrow.up.right.square")
+                                }
+                            }
+                        } header: {
+                            Text(openedPullRequest != nil ? "Pull Request" : "Pushed")
+                        }
+                    }
+
                     Section("Preview") {
-                        Text(draft.code)
-                            .font(.system(.caption, design: .monospaced))
-                            .lineLimit(10)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if includedFiles.isEmpty {
+                            Text("Choose at least one file to preview.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(includedFiles) { file in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(file.path)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(file.content)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .lineLimit(6)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
                 }
             }
@@ -560,14 +787,14 @@ struct GitHubPushView: View {
                 if selectedRepoID == nil, let first = repos.first {
                     selectedRepoID = first.id
                     if branch.isEmpty { branch = first.defaultBranch }
+                    if baseBranch.isEmpty { baseBranch = first.defaultBranch }
                 }
             }
             .onChange(of: selectedRepoID) { _, id in
                 guard let repo = model.repos.first(where: { $0.id == id }) else { return }
                 branch = repo.defaultBranch
-                if trimmedPath.isEmpty {
-                    path = GitHubPushDraft.suggestedPath(code: draft.code, language: draft.language)
-                }
+                baseBranch = repo.defaultBranch
+                if newBranch.isEmpty { newBranch = GitHubPushDraft.suggestedBranchName() }
             }
         }
     }
@@ -575,24 +802,59 @@ struct GitHubPushView: View {
     private func prepare() {
         guard !didPrepare else { return }
         didPrepare = true
-        path = GitHubPushDraft.suggestedPath(code: draft.code, language: draft.language)
-        message = GitHubPushDraft.suggestedMessage(language: draft.language)
+        files = draft.files
+        let suggested = files.count == 1
+            ? GitHubPushDraft.suggestedMessage(language: draft.language)
+            : "Add files from Stardive"
+        message = suggested
+        pullRequestTitle = suggested
+        pullRequestDescription = "Created from Stardive on iPhone."
+        newBranch = GitHubPushDraft.suggestedBranchName()
         if model.isConnected { model.refresh() }
     }
 
     @MainActor private func push() async {
-        guard let repo = selectedRepo, let token = model.token, !pushing else { return }
+        guard let repo = selectedRepo, let token = model.token, !pushing, formProblem == nil else { return }
+        let uploads = includedFiles
+        guard !uploads.isEmpty else { return }
         pushing = true
         error = ""
         resultURL = nil
+        openedPullRequest = nil
         defer { pushing = false }
+        let client = GitHubClient(token: token)
         do {
-            let result = try await GitHubClient(token: token).saveFile(
-                owner: repo.owner.login, repo: repo.name, path: trimmedPath,
-                content: draft.code, message: trimmedMessage, branch: trimmedBranch
-            )
-            pushedRepoName = repo.fullName
-            resultURL = result.pageURL ?? URL(string: "https://github.com/\(repo.fullName)")
+            if openPullRequest {
+                let head = trimmedNewBranch
+                let base = trimmedBaseBranch
+                try await client.createBranch(
+                    owner: repo.owner.login, repo: repo.name, name: head, from: base
+                )
+                for file in uploads {
+                    _ = try await client.saveFile(
+                        owner: repo.owner.login, repo: repo.name, path: file.path,
+                        content: file.content, message: commitMessage, branch: head
+                    )
+                }
+                let pull = try await client.createPullRequest(
+                    owner: repo.owner.login, repo: repo.name,
+                    title: trimmedPullRequestTitle, body: trimmedPullRequestDescription,
+                    head: head, base: base
+                )
+                pushedRepoName = repo.fullName
+                openedPullRequest = pull
+            } else {
+                var lastURL: URL?
+                for file in uploads {
+                    let result = try await client.saveFile(
+                        owner: repo.owner.login, repo: repo.name, path: file.path,
+                        content: file.content, message: commitMessage, branch: trimmedBranch
+                    )
+                    lastURL = result.pageURL ?? lastURL
+                }
+                pushedRepoName = repo.fullName
+                resultURL = lastURL ?? URL(string: "https://github.com/\(repo.fullName)/tree/\(trimmedBranch)")
+            }
         } catch {
             if !Task.isCancelled {
                 self.error = GitHubController.message(for: error)

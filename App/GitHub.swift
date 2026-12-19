@@ -127,6 +127,20 @@ struct GitHubPutFileResult: Decodable, Equatable, Sendable {
     var pageURL: URL? { commit?.htmlURL ?? content?.htmlURL }
 }
 
+/// A pull request opened on GitHub.
+struct GitHubPullRequest: Codable, Identifiable, Equatable, Sendable {
+    let id: Int
+    let number: Int
+    let title: String
+    let htmlURL: URL
+    let state: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, number, title, state
+        case htmlURL = "html_url"
+    }
+}
+
 enum GitHubJSON {
     static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
@@ -181,14 +195,23 @@ enum GitHubError: Error, Equatable, LocalizedError {
     }
 
     private struct Body: Decodable {
+        struct Detail: Decodable {
+            let message: String?
+        }
+
         let message: String?
+        let errors: [Detail]?
     }
 
     /// Reads a failed reply without ever including the token or asking for another page.
     static func from(status: Int, data: Data, headers: [String: String]) -> GitHubError? {
         guard !(200..<300).contains(status) else { return nil }
-        let raw = (try? JSONDecoder().decode(Body.self, from: data))?.message
-        let message = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try? JSONDecoder().decode(Body.self, from: data)
+        let message = body?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let details = (body?.errors ?? [])
+            .compactMap { $0.message?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let detail = details.isEmpty ? message : details.joined(separator: " ")
         let normalized = Dictionary(
             headers.map { ($0.key.lowercased(), $0.value) },
             uniquingKeysWith: { first, _ in first }
@@ -205,7 +228,7 @@ enum GitHubError: Error, Equatable, LocalizedError {
         case 404:
             return .notFound
         case 422:
-            return .validation(message ?? "GitHub rejected the change.")
+            return .validation(detail ?? "GitHub rejected the change.")
         case 429:
             return .rateLimited(retryAfter: normalized["retry-after"])
         default:
@@ -315,9 +338,50 @@ struct GitHubClient: Sendable {
         return request(url: url, token: token, method: "PUT", body: body)
     }
 
+    static func gitRefRequest(token: String, owner: String, repo: String, branch: String) -> URLRequest {
+        let parts = branch.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        let url = apiURL(["repos", owner, repo, "git", "ref", "heads"] + parts)
+        return request(url: url, token: token)
+    }
+
+    static func createRefRequest(
+        token: String, owner: String, repo: String, name: String, sha: String
+    ) throws -> URLRequest {
+        let payload = try JSONEncoder().encode(CreateRefBody(ref: "refs/heads/\(name)", sha: sha))
+        return request(
+            url: apiURL(["repos", owner, repo, "git", "refs"]),
+            token: token, method: "POST", body: payload
+        )
+    }
+
+    static func createPullRequestRequest(
+        token: String, owner: String, repo: String,
+        title: String, body: String, head: String, base: String
+    ) throws -> URLRequest {
+        let payload = try JSONEncoder().encode(CreatePullRequestBody(
+            title: title, body: body, head: head, base: base
+        ))
+        return request(
+            url: apiURL(["repos", owner, repo, "pulls"]),
+            token: token, method: "POST", body: payload
+        )
+    }
+
     private struct CreateIssueBody: Encodable {
         let title: String
         let body: String
+    }
+
+    private struct CreateRefBody: Encodable {
+        let ref: String
+        let sha: String
+    }
+
+    private struct CreatePullRequestBody: Encodable {
+        let title: String
+        let body: String
+        let head: String
+        let base: String
     }
 
     private struct PutFileBody: Encodable {
@@ -334,6 +398,14 @@ struct GitHubClient: Sendable {
     private struct Readme: Decodable {
         let content: String?
         let encoding: String?
+    }
+
+    private struct BranchRef: Decodable {
+        struct Object: Decodable {
+            let sha: String
+        }
+
+        let object: Object
     }
 
     // MARK: - Decoding
@@ -363,6 +435,10 @@ struct GitHubClient: Sendable {
 
     static func fileSHA(from data: Data) -> String? {
         try? GitHubJSON.decoder().decode(FileInfo.self, from: data).sha
+    }
+
+    static func branchSHA(from data: Data) -> String? {
+        try? GitHubJSON.decoder().decode(BranchRef.self, from: data).object.sha
     }
 
     // MARK: - Calls
@@ -411,6 +487,33 @@ struct GitHubClient: Sendable {
         return issue
     }
 
+    /// Creates `name` from `base` when it does not exist yet. An existing branch is used
+    /// as it is, so retrying a partly finished upload carries on from where it stopped.
+    func createBranch(owner: String, repo: String, name: String, from base: String) async throws {
+        guard let baseSHA = try await branchSHA(owner: owner, repo: repo, branch: base) else {
+            throw GitHubError.validation("The base branch “\(base)” was not found.")
+        }
+        guard try await branchSHA(owner: owner, repo: repo, branch: name) == nil else { return }
+        let request = try Self.createRefRequest(
+            token: token, owner: owner, repo: repo, name: name, sha: baseSHA
+        )
+        _ = try await send(request)
+    }
+
+    func createPullRequest(
+        owner: String, repo: String, title: String, body: String, head: String, base: String
+    ) async throws -> GitHubPullRequest {
+        let request = try Self.createPullRequestRequest(
+            token: token, owner: owner, repo: repo,
+            title: title, body: body, head: head, base: base
+        )
+        let data = try await send(request)
+        guard let pull = try? GitHubJSON.decoder().decode(GitHubPullRequest.self, from: data) else {
+            throw GitHubError.invalidResponse
+        }
+        return pull
+    }
+
     func saveFile(
         owner: String, repo: String, path: String, content: String,
         message: String, branch: String
@@ -438,6 +541,17 @@ struct GitHubClient: Sendable {
                 token: token, owner: owner, repo: repo, path: path, branch: branch
             ))
             return Self.fileSHA(from: data)
+        } catch let error as GitHubError where error == .notFound {
+            return nil
+        }
+    }
+
+    private func branchSHA(owner: String, repo: String, branch: String) async throws -> String? {
+        do {
+            let data = try await send(Self.gitRefRequest(
+                token: token, owner: owner, repo: repo, branch: branch
+            ))
+            return Self.branchSHA(from: data)
         } catch let error as GitHubError where error == .notFound {
             return nil
         }

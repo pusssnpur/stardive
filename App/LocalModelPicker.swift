@@ -80,6 +80,7 @@ struct LocalModelRow: View {
     let option: LocalModelOption
     @EnvironmentObject private var session: SessionController
     @ObservedObject private var store = LocalModelStore.shared
+    @ObservedObject private var benchmarks = LocalBenchmarkStore.shared
 
     private var isSelected: Bool {
         store.selectedID(for: option.category) == option.id
@@ -147,11 +148,42 @@ struct LocalModelRow: View {
                     Spacer()
                     Button("Delete", role: .destructive) { store.delete(option) }
                 }
+                Button {
+                    benchmarks.run(option)
+                } label: {
+                    HStack(spacing: 6) {
+                        Label(
+                            benchmarks.isRunning(option) ? "Benchmarking…" : "Run Benchmark",
+                            systemImage: "speedometer"
+                        )
+                        if benchmarks.isRunning(option) { ProgressView().controlSize(.mini) }
+                    }
+                }
+                .disabled(benchmarks.isRunning)
+                .accessibilityIdentifier("local-ai-benchmark-\(option.id)")
             case .failed(let message):
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.red)
                 Button("Retry Download") { store.download(option) }
+            }
+            if store.state(for: option) == .ready {
+                if let result = benchmarks.result(for: option) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(result.rowSummary, systemImage: "speedometer")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Text("\(result.tokens) tokens · \(result.date.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                if let problem = benchmarks.error(for: option) {
+                    Text(problem)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
             }
         }
         .padding(.vertical, 4)
