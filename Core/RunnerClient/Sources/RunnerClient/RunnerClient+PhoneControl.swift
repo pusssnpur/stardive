@@ -32,9 +32,11 @@ extension RunnerClient: PhoneControl {
     /// - `swipe` up and down page through content, as the runner advises (`page`, a precise
     ///   screenful with no momentum); up means the finger moves up, so it reveals what is below.
     ///   Left and right swipe across the middle of the screen, over 60% of its width.
-    /// - `open(app:)` resolves the name to a bundle id with `resolve_app`, preferring a result
-    ///   whose name matches exactly, and launches it; when nothing resolves, the name itself is
-    ///   launched as a bundle id. A locked phone opens no app: then this throws `phoneLocked`.
+    /// - `open(app:)` tries every bundle id the name can mean — `AppAliases` first, then what
+    ///   `resolve_app` finds, preferring an app opened on this device before and an exact name
+    ///   match — and launches each until one opens. A name that is itself a bundle id, or that
+    ///   opens nothing, ends with the runner's refusal. A locked phone opens no app: then this
+    ///   throws `phoneLocked`.
     /// - `wait` sleeps here without calling the runner, for at most a day; NaN or a negative number
     ///   of seconds returns at once.
     ///
@@ -54,7 +56,7 @@ extension RunnerClient: PhoneControl {
         case .home:
             _ = try await call("home")
         case .open(let app):
-            try await launch(bundleID(forApp: app) ?? app)
+            try await open(app)
         case .wait(let seconds):
             try await Task.sleep(nanoseconds: Self.nanoseconds(waiting: seconds))
         case .confirm:
@@ -140,6 +142,51 @@ extension RunnerClient: PhoneControl {
         }
     }
 
+    /// Opens the app by name: every bundle id it can mean, best first, until one of them opens.
+    ///
+    /// A name is not a bundle id. `resolve_app` finds one, but its answer can be a different app
+    /// than the user meant, or the other store's twin of it, so `AppAliases` goes first and each
+    /// candidate is proved by `launch_app`, which fails for an app that is not installed. A
+    /// locked phone throws at once: no candidate can open until it is unlocked.
+    private func open(_ name: String) async throws {
+        var ids = await bundleIDs(forApp: name)
+        if ids.isEmpty { ids = [name] }
+        var refusal: RunnerError?
+        for id in ids {
+            do {
+                try await launch(bundleID: id)
+                return
+            } catch RunnerError.phoneLocked {
+                throw RunnerError.phoneLocked
+            } catch let error as RunnerError {
+                refusal = error
+            }
+        }
+        throw refusal ?? RunnerError.rpc(code: -32000, message: "Could not open '\(name)'")
+    }
+
+    /// Every bundle id `name` can mean, best first: known names from `AppAliases`, then what
+    /// `resolve_app` finds — apps opened on this device before first, then an exact name match,
+    /// then a partial one. Duplicates are dropped, so no app is tried twice.
+    private func bundleIDs(forApp name: String) async -> [String] {
+        var ids = AppAliases.bundleIDs(for: name)
+        let apps = (try? await call("resolve_app", ["text": .string(name)]))?["apps"]?.arrayValue ?? []
+        let found = apps.enumerated().sorted { rank($0.element, term: name) < rank($1.element, term: name) }.map(\.element)
+        for app in found {
+            guard let id = app["bundle_id"]?.stringValue, !id.isEmpty, !ids.contains(id) else { continue }
+            ids.append(id)
+        }
+        return ids
+    }
+
+    /// How good one `resolve_app` result is, low first: opened on this device, then an exact
+    /// name match, then a partial one.
+    private func rank(_ app: JSONValue, term: String) -> Int {
+        if app["source"]?.stringValue == "opened_here" { return 0 }
+        guard let name = app["name"]?.stringValue else { return 2 }
+        return name.caseInsensitiveCompare(term) == .orderedSame ? 1 : 2
+    }
+
     /// Opens the app. The runner reports a refused open as a wrong or missing bundle id, which is
     /// also what it says on a locked phone; so after a refusal this asks `is_locked`, and throws
     /// `phoneLocked` when it is. Any other failure, or a failed check, is passed on as it came.
@@ -153,18 +200,4 @@ extension RunnerClient: PhoneControl {
         }
     }
 
-    /// The bundle id `resolve_app` finds for an app name, or nil when the lookup finds nothing or
-    /// fails on the phone (for example an App Store search that timed out).
-    private func bundleID(forApp name: String) async throws -> String? {
-        let resolved: [String: JSONValue]
-        do {
-            resolved = try await call("resolve_app", ["text": .string(name)])
-        } catch RunnerError.rpc {
-            return nil
-        }
-        let apps = resolved["apps"]?.arrayValue ?? []
-        let exact = apps.first { $0["name"]?.stringValue?.caseInsensitiveCompare(name) == .orderedSame }
-        guard let bundleID = (exact ?? apps.first)?["bundle_id"]?.stringValue, !bundleID.isEmpty else { return nil }
-        return bundleID
-    }
 }

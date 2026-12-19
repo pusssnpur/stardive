@@ -16,9 +16,18 @@ final class LocalCommandTests: XCTestCase {
         XCTAssertEqual(LocalCommand(utterance: "scroll up, please"), .scrollUp)
     }
 
+    func testOpenAppCommands() {
+        XCTAssertEqual(LocalCommand(utterance: "Open TikTok."), .openApp("tiktok"))
+        XCTAssertEqual(LocalCommand(utterance: "open tiktok"), .openApp("tiktok"))
+        XCTAssertEqual(LocalCommand(utterance: "Please open YouTube now"), .openApp("youtube"))
+        XCTAssertEqual(LocalCommand(utterance: "launch the YouTube app"), .openApp("youtube"))
+        XCTAssertEqual(LocalCommand(utterance: "go to Settings"), .openApp("settings"))
+        XCTAssertEqual(LocalCommand(utterance: "Open the Home app"), .openApp("home"))
+    }
+
     func testACommandInsideALongerInstructionIsNotLocal() {
         for utterance in ["stop the timer", "cancel my alarm for tomorrow", "scroll down and tap Save", "go home and open Maps",
-                          "open the Home app", "don't stop", "go back", "back", "please", ""] {
+                          "open TikTok and scroll down", "open", "open the app", "don't stop", "go back", "back", "please", ""] {
             XCTAssertNil(LocalCommand(utterance: utterance), utterance)
         }
     }

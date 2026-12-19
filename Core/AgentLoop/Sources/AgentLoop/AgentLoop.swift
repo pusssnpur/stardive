@@ -51,8 +51,8 @@ import StardiveProtocol
 ///   button, or a "go home" or "scroll" command: a dismissed task is never corrected.
 ///
 /// **Local commands** ("stop", "cancel", "never mind", "go home", "home", "scroll down",
-/// "scroll up"; see `LocalCommand`) never reach the model. Each halts the current task and any
-/// countdown first; the navigation ones then act on the phone.
+/// "scroll up", "open <app>"; see `LocalCommand`) never reach the model. Each halts the current
+/// task and any countdown first; the navigation ones then act on the phone.
 ///
 /// **Risky actions.** Before an action the model announced with `confirm`, or that `RiskGate`
 /// flags, the loop counts down `confirmationSeconds` with a `.confirming` status once per
@@ -283,6 +283,8 @@ public actor AgentLoop {
             runOnPhone(.swipe(.up), heard: heard)
         case .scrollUp:
             runOnPhone(.swipe(.down), heard: heard)
+        case .openApp(let name):
+            runOnPhone(.open(name), heard: heard)
         }
     }
 

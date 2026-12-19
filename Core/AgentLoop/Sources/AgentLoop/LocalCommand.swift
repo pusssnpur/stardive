@@ -9,6 +9,9 @@ import Foundation
 /// "stop the timer" or "scroll down and tap Save", goes to the model.
 ///
 /// "Go back" is deliberately absent: iOS has no universal back, so the model handles it.
+///
+/// "Open TikTok" is local too: the app name is all the phone needs, so the model can neither
+/// slow it down nor pick a different app.
 enum LocalCommand: Equatable {
     /// Halt the current task and any countdown.
     case stop
@@ -18,9 +21,12 @@ enum LocalCommand: Equatable {
     case scrollDown
     /// Reveal content further up the page.
     case scrollUp
+    /// Open an app by the name the user said, such as "TikTok".
+    case openApp(String)
 
     init?(utterance: String) {
-        switch Self.normalised(utterance) {
+        let normalised = Self.normalised(utterance)
+        switch normalised {
         case "stop", "stop it", "cancel", "cancel it", "cancel that", "never mind", "nevermind":
             self = .stop
         case "home", "go home":
@@ -30,8 +36,22 @@ enum LocalCommand: Equatable {
         case "scroll up":
             self = .scrollUp
         default:
-            return nil
+            guard let name = Self.appName(in: normalised) else { return nil }
+            self = .openApp(name)
         }
+    }
+
+    /// The app name in "open TikTok", "launch the YouTube app" or "go to Settings", or nil for
+    /// any other sentence. The name stays in lower case, which is what the lookup uses.
+    private static func appName(in normalised: String) -> String? {
+        for prefix in ["open ", "launch ", "start ", "go to "] where normalised.hasPrefix(prefix) {
+            var name = String(normalised.dropFirst(prefix.count))
+            if name.hasPrefix("the ") { name = String(name.dropFirst(4)) }
+            if name.hasSuffix(" app") { name = String(name.dropLast(4)) }
+            name = name.trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : name
+        }
+        return nil
     }
 
     private static let filler: Set<String> = ["please", "ok", "okay", "now", "just", "um", "uh"]

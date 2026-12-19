@@ -92,12 +92,43 @@ final class FakeRunnerTests: XCTestCase {
     func testOpenLaunchesTheFirstResultWhenNoneMatchesExactly() async throws {
         let runner = try await FakeRunner { call in
             guard call.method == "resolve_app" else { return .result([:]) }
-            return .result(["apps": .array([["name": "Google Maps", "bundle_id": "com.google.Maps"],
-                                            ["name": "Maps.me", "bundle_id": "com.mapswithme.full"]])])
+            return .result(["apps": .array([["name": "Widget Workshop", "bundle_id": "com.example.widgets"],
+                                            ["name": "Widgets.me", "bundle_id": "com.example.widgetsme"]])])
         }
         defer { runner.stop() }
-        try await runner.client().perform(.open(app: "Maps"), decidedFrom: calculator)
-        XCTAssertEqual(runner.calls.last, .init("launch_app", ["bundle_id": "com.google.Maps"]))
+        try await runner.client().perform(.open(app: "Widgets"), decidedFrom: calculator)
+        XCTAssertEqual(runner.calls.last, .init("launch_app", ["bundle_id": "com.example.widgets"]))
+    }
+
+    /// "TikTok" is two apps, one per store: the known id opens before the lookup even runs.
+    func testOpenTriesTheKnownBundleIDsFirst() async throws {
+        let runner = try await FakeRunner { call in
+            call.method == "resolve_app"
+                ? .result(["apps": .array([["name": "YouTube", "bundle_id": "com.google.ios.youtube"]])])
+                : .result(["message": "ok"])
+        }
+        defer { runner.stop() }
+        try await runner.client().perform(.open(app: "TikTok"), decidedFrom: calculator)
+        XCTAssertEqual(runner.calls.first { $0.method == "launch_app" }?,
+                       .init("launch_app", ["bundle_id": "com.zhiliaoapp.musically"]))
+    }
+
+    /// A refused first candidate moves on to the next, so a store twin still opens.
+    func testOpenMovesOnWhenTheFirstCandidateIsNotInstalled() async throws {
+        let runner = try await FakeRunner { call in
+            switch call.method {
+            case "resolve_app": .result(["apps": .array([])])
+            case "launch_app":
+                call.params["bundle_id"]?.stringValue == "com.zhiliaoapp.musically"
+                    ? .rpcError(code: -32000, message: "Could not open 'com.zhiliaoapp.musically'")
+                    : .result(["message": "ok"])
+            default: .rpcError(code: -32601, message: "Method not found")
+            }
+        }
+        defer { runner.stop() }
+        try await runner.client().perform(.open(app: "TikTok"), decidedFrom: calculator)
+        XCTAssertEqual(runner.calls.filter { $0.method == "launch_app" }.map { $0.params["bundle_id"]?.stringValue },
+                       ["com.zhiliaoapp.musically", "com.ss.iphone.ugc.Aweme"])
     }
 
     func testOpenLaunchesTheNameItselfWhenNothingResolves() async throws {
