@@ -129,18 +129,12 @@ final class ScultaEngine {
     /// Builds Sculta-Pipe code and renders a PNG preview. `view` is quad, iso, front, right or top.
     func render(code: String, view: String, size: Int = 900) async throws -> ScultaModel {
         let web = try await ensureLoaded()
-        let value: Any?
-        do {
-            value = try await web.callAsyncJavaScript(
-                "return await window.scultaRun(code, view, size);",
-                arguments: ["code": code, "view": view, "size": size],
-                in: nil,
-                in: .page
-            )
-        } catch {
-            if let failure = error as? Failure { throw failure }
-            throw Failure.build(error.localizedDescription)
-        }
+        let value = try await web.callAsyncJavaScript(
+            "return await window.scultaRun(code, view, size);",
+            arguments: ["code": code, "view": view, "size": size],
+            in: nil,
+            in: .page
+        )
         guard let json = value as? String,
               let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {

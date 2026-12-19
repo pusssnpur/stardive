@@ -148,13 +148,14 @@ final class CodeController: ObservableObject {
         }
     }
 
-    func send(_ text: String) {
+    /// Returns true when the message was accepted and sent.
+    func send(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isGenerating else { return }
+        guard !trimmed.isEmpty, !isGenerating else { return false }
         let model = self.model
         guard LocalModelStore.shared.state(for: model) == .ready else {
             error = "Download and select a code model in the Models tab first."
-            return
+            return false
         }
         error = ""
         modelPreview = nil
@@ -211,6 +212,7 @@ final class CodeController: ObservableObject {
                 self.renderModel(code: code, view: "quad", showSheet: true)
             }
         }
+        return true
     }
 
     private func finish(_ assistantID: UUID) {
@@ -475,7 +477,7 @@ struct CodeView: View {
                     Text(controller.isGenerating ? "Working…" : "")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(parseCodeParts(message.text)) { part in
+                ForEach(Array(parseCodeParts(message.text).enumerated()), id: \.offset) { _, part in
                     switch part.kind {
                     case .text(let text):
                         Text(text)
@@ -515,8 +517,9 @@ struct CodeView: View {
             } else {
                 Button("Send", systemImage: "arrow.up") {
                     let text = draft
-                    draft = ""
-                    controller.send(text)
+                    if controller.send(text) {
+                        draft = ""
+                    }
                 }
                 .labelStyle(.iconOnly)
                 .frame(width: 38, height: 38)

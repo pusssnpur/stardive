@@ -231,8 +231,9 @@ struct ConversationListView: View {
                         }
                     }
                     .onDelete { offsets in
-                        for index in offsets {
-                            delete(store.conversations[index])
+                        let items = offsets.map { store.conversations[$0] }
+                        for conversation in items {
+                            delete(conversation)
                         }
                     }
                 }

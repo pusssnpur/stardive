@@ -109,9 +109,28 @@ final class ChatController: ObservableObject {
         }
     }
 
-    func send(_ text: String, imageData: Data?) {
+    /// Returns true when the message was accepted and sent.
+    func send(_ text: String, imageData: Data?) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || imageData != nil, !isGenerating else { return }
+        guard !trimmed.isEmpty || imageData != nil, !isGenerating else { return false }
+        let model = chatModel
+        let vision = visionModel
+        let mmprojPath: String?
+        if imageData != nil {
+            guard LocalModelStore.shared.state(for: vision) == .ready,
+                  let mmproj = LocalModelStore.shared.mmprojURL(for: vision),
+                  FileManager.default.fileExists(atPath: mmproj.path) else {
+                error = "Download a vision model with image support in Models to chat with photos."
+                return false
+            }
+            mmprojPath = mmproj.path
+        } else {
+            guard LocalModelStore.shared.state(for: model) == .ready else {
+                error = "Download and select a chat model in the Models tab first."
+                return false
+            }
+            mmprojPath = nil
+        }
         error = ""
         let prompt = trimmed.isEmpty ? "Look at this image." : trimmed
         let imageFile = imageData.flatMap { ChatImages.save($0) }
@@ -122,15 +141,7 @@ final class ChatController: ObservableObject {
         current.updatedAt = Date()
         let history = current.messages
 
-        if let imageData {
-            let vision = visionModel
-            guard LocalModelStore.shared.state(for: vision) == .ready,
-                  let mmproj = LocalModelStore.shared.mmprojURL(for: vision),
-                  FileManager.default.fileExists(atPath: mmproj.path) else {
-                error = "Download a vision model with image support in Models to chat with photos."
-                store.save(current)
-                return
-            }
+        if let imageData, let mmprojPath {
             let assistant = appendAssistant()
             let modelPath = LocalModelStore.shared.url(for: vision).path
             isGenerating = true
@@ -141,7 +152,7 @@ final class ChatController: ObservableObject {
                 do {
                     var text = ""
                     let stream = LocalLLM.shared.visionStream(
-                        modelPath: modelPath, mmprojPath: mmproj.path, imageData: imageData,
+                        modelPath: modelPath, mmprojPath: mmprojPath, imageData: imageData,
                         prompt: prompt, system: system, maxTokens: maxTokens, temperature: 0.4
                     )
                     for try await piece in stream {
@@ -156,15 +167,9 @@ final class ChatController: ObservableObject {
                 }
                 self.finish(assistant)
             }
-            return
+            return true
         }
 
-        let model = chatModel
-        guard LocalModelStore.shared.state(for: model) == .ready else {
-            error = "Download and select a chat model in the Models tab first."
-            store.save(current)
-            return
-        }
         let assistant = appendAssistant()
         var conversation: [LocalLLM.Message] = [LocalLLM.Message(role: "system", content: mode.systemPrompt)]
         for message in history.suffix(16) {
@@ -193,6 +198,7 @@ final class ChatController: ObservableObject {
             }
             self.finish(assistant)
         }
+        return true
     }
 
     private func appendAssistant() -> UUID {
@@ -477,10 +483,11 @@ struct ChatView: View {
                 Button("Send", systemImage: "arrow.up") {
                     let text = draft
                     let image = pendingImage
-                    draft = ""
-                    pendingImage = nil
-                    pickerItem = nil
-                    controller.send(text, imageData: image)
+                    if controller.send(text, imageData: image) {
+                        draft = ""
+                        pendingImage = nil
+                        pickerItem = nil
+                    }
                 }
                 .labelStyle(.iconOnly)
                 .frame(width: 38, height: 38)
