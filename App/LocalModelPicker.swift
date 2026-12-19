@@ -122,50 +122,64 @@ struct LocalModelRow: View {
                     }
                 }
             }
-            switch store.state(for: option) {
-            case .missing:
-                Button("Download") { store.download(option) }
-                    .disabled(store.isDownloading)
-                    .accessibilityIdentifier("local-ai-download-\(option.id)")
-            case .downloading(let progress):
-                VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: progress)
-                    HStack {
-                        Text("\(Int(progress * 100))%")
-                            .monospacedDigit()
-                        Spacer()
-                        Button("Cancel", role: .cancel) { store.cancel(option) }
-                    }
-                    .font(.caption)
-                }
-            case .ready:
-                HStack {
-                    Button(isSelected ? "In Use" : useTitle) {
-                        use()
-                    }
-                    .disabled(isSelected)
-                    .accessibilityIdentifier("local-ai-use-\(option.id)")
+            if let position = store.queuePosition(for: option) {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("Queued · #\(position)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                     Spacer()
-                    Button("Delete", role: .destructive) { store.delete(option) }
+                    Button("Cancel", role: .cancel) { store.cancel(option) }
+                        .accessibilityIdentifier("local-ai-cancel-queued-\(option.id)")
                 }
-                Button {
-                    benchmarks.run(option)
-                } label: {
-                    HStack(spacing: 6) {
-                        Label(
-                            benchmarks.isRunning(option) ? "Benchmarking…" : "Run Benchmark",
-                            systemImage: "speedometer"
-                        )
-                        if benchmarks.isRunning(option) { ProgressView().controlSize(.mini) }
+            } else {
+                switch store.state(for: option) {
+                case .missing:
+                    Button("Download") { store.download(option) }
+                        .accessibilityIdentifier("local-ai-download-\(option.id)")
+                case .downloading(let progress):
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: progress)
+                        HStack {
+                            Text("\(Int(progress * 100))%")
+                                .monospacedDigit()
+                            Spacer()
+                            Button("Cancel", role: .cancel) { store.cancel(option) }
+                        }
+                        .font(.caption)
                     }
+                case .ready:
+                    HStack {
+                        Button(isSelected ? "In Use" : useTitle) {
+                            use()
+                        }
+                        .disabled(isSelected)
+                        .accessibilityIdentifier("local-ai-use-\(option.id)")
+                        Spacer()
+                        Button("Delete", role: .destructive) { store.delete(option) }
+                    }
+                    Button {
+                        benchmarks.run(option)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Label(
+                                benchmarks.isRunning(option) ? "Benchmarking…" : "Run Benchmark",
+                                systemImage: "speedometer"
+                            )
+                            if benchmarks.isRunning(option) { ProgressView().controlSize(.mini) }
+                        }
+                    }
+                    .disabled(benchmarks.isRunning)
+                    .accessibilityIdentifier("local-ai-benchmark-\(option.id)")
+                case .failed(let message):
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Button("Retry Download") { store.download(option) }
                 }
-                .disabled(benchmarks.isRunning)
-                .accessibilityIdentifier("local-ai-benchmark-\(option.id)")
-            case .failed(let message):
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                Button("Retry Download") { store.download(option) }
             }
             if store.state(for: option) == .ready {
                 if let result = benchmarks.result(for: option) {

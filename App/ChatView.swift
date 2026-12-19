@@ -73,7 +73,13 @@ enum ChatMode: String, CaseIterable, Identifiable {
 final class ChatController: ObservableObject {
     @Published var current = Conversation()
     @Published var isGenerating = false
+    @Published var isSearchingWeb = false
+    @Published var isCompacting = false
     @Published var error = ""
+    /// When on, the browser looks the message up on the web before the model answers.
+    @Published var webSearch: Bool {
+        didSet { UserDefaults.standard.set(webSearch, forKey: "chatWebSearch") }
+    }
     @Published var mode: ChatMode {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "chatMode") }
     }
@@ -83,6 +89,7 @@ final class ChatController: ObservableObject {
 
     init() {
         mode = ChatMode(rawValue: UserDefaults.standard.string(forKey: "chatMode") ?? "") ?? .chat
+        webSearch = UserDefaults.standard.bool(forKey: "chatWebSearch")
     }
 
     var chatModel: LocalModelOption { LocalModelStore.shared.selectedOption(for: .chat) }
@@ -109,42 +116,93 @@ final class ChatController: ObservableObject {
         }
     }
 
-    /// Returns true when the message was accepted and sent.
-    func send(_ text: String, imageData: Data?) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || imageData != nil, !isGenerating else { return false }
-        let model = chatModel
-        let vision = visionModel
-        let mmprojPath: String?
+    /// Checks the model the message needs is downloaded, and says what is missing.
+    private func validate(imageData: Data?) -> Bool {
         if imageData != nil {
+            let vision = visionModel
             guard LocalModelStore.shared.state(for: vision) == .ready,
                   let mmproj = LocalModelStore.shared.mmprojURL(for: vision),
                   FileManager.default.fileExists(atPath: mmproj.path) else {
                 error = "Download a vision model with image support in Models to chat with photos."
                 return false
             }
-            mmprojPath = mmproj.path
-        } else {
-            guard LocalModelStore.shared.state(for: model) == .ready else {
-                error = "Download and select a chat model in the Models tab first."
-                return false
-            }
-            mmprojPath = nil
+            return true
         }
-        error = ""
+        guard LocalModelStore.shared.state(for: chatModel) == .ready else {
+            error = "Download and select a chat model in the Models tab first."
+            return false
+        }
+        return true
+    }
+
+    /// Returns true when the message was accepted and sent.
+    func send(_ text: String, imageData: Data?) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || imageData != nil, !isGenerating else { return false }
+        guard validate(imageData: imageData) else { return false }
         let prompt = trimmed.isEmpty ? "Look at this image." : trimmed
         let imageFile = imageData.flatMap { ChatImages.save($0) }
         if current.messages.isEmpty {
             current.title = String(prompt.prefix(42))
         }
-        current.messages.append(ChatMessage(role: .user, text: prompt, imageFile: imageFile))
+        let message = ChatMessage(role: .user, text: prompt, imageFile: imageFile)
+        current.messages.append(message)
         current.updatedAt = Date()
-        let history = current.messages
+        store.save(current)
+        return generateReply(to: message, imageData: imageData)
+    }
 
-        if let imageData, let mmprojPath {
-            let assistant = appendAssistant()
+    /// Asks the model again for a fresh answer to the last reply.
+    @discardableResult
+    func regenerateLast() -> Bool {
+        guard !isGenerating else { return false }
+        guard let message = ConversationEdit.questionToRegenerate(in: current) else { return false }
+        let imageData = message.imageFile.flatMap { ChatImages.data($0) }
+        guard validate(imageData: imageData) else { return false }
+        error = ""
+        // Keep the question; drop the old answer and anything after it.
+        ConversationEdit.dropOldAnswer(in: &current)
+        current.updatedAt = Date()
+        store.save(current)
+        return generateReply(to: message, imageData: imageData)
+    }
+
+    /// Replaces a sent message with its edited text and asks the model again, dropping
+    /// the replies that followed it.
+    @discardableResult
+    func editAndResend(_ id: UUID, text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        guard let existing = current.messages.first(where: { $0.id == id }),
+              existing.role == .user else { return false }
+        if isGenerating { stop() }
+        let imageData = existing.imageFile.flatMap { ChatImages.data($0) }
+        guard validate(imageData: imageData) else { return false }
+        error = ""
+        let replacesFirst = current.messages.first?.id == id
+        guard let message = ConversationEdit.replaceUserMessage(in: &current, id: id, text: trimmed) else {
+            return false
+        }
+        if replacesFirst {
+            current.title = String(trimmed.prefix(42))
+        }
+        current.updatedAt = Date()
+        store.save(current)
+        return generateReply(to: message, imageData: imageData)
+    }
+
+    /// Streams a fresh answer for the last user message.
+    private func generateReply(to message: ChatMessage, imageData: Data?) -> Bool {
+        let model = chatModel
+        let vision = visionModel
+        let prompt = message.text
+        error = ""
+        let assistant = appendAssistant()
+        isGenerating = true
+
+        if let imageData, let mmproj = LocalModelStore.shared.mmprojURL(for: vision) {
             let modelPath = LocalModelStore.shared.url(for: vision).path
-            isGenerating = true
+            let mmprojPath = mmproj.path
             let system = mode.systemPrompt
             let maxTokens = mode.maxTokens
             task = Task { [weak self] in
@@ -170,21 +228,71 @@ final class ChatController: ObservableObject {
             return true
         }
 
-        let assistant = appendAssistant()
-        var conversation: [LocalLLM.Message] = [LocalLLM.Message(role: "system", content: mode.systemPrompt)]
-        for message in history.suffix(16) {
-            conversation.append(LocalLLM.Message(role: message.role == .user ? "user" : "assistant", content: message.text))
-        }
         let modelPath = LocalModelStore.shared.url(for: model).path
-        let maxTokens = mode.maxTokens
-        let temperature = mode.temperature
-        isGenerating = true
+        let useWeb = webSearch && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let mode = self.mode
         task = Task { [weak self] in
             guard let self else { return }
+            var webContext = ""
+            var sources: [WebSource] = []
+
+            if useWeb {
+                self.isSearchingWeb = true
+                do {
+                    let answer = try await WebLookup.lookup(prompt)
+                    webContext = WebLookup.context(for: answer)
+                    sources = answer.sources
+                } catch {
+                    if Task.isCancelled || error is CancellationError {
+                        self.finish(assistant)
+                        return
+                    }
+                    self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
+                self.isSearchingWeb = false
+                if Task.isCancelled {
+                    self.finish(assistant)
+                    return
+                }
+            }
+
+            if ContextCompactor.needsCompaction(self.current) {
+                self.isCompacting = true
+                do {
+                    let compacted = try await ContextCompactor.compact(self.current, modelPath: modelPath)
+                    if Task.isCancelled {
+                        self.isCompacting = false
+                        self.finish(assistant)
+                        return
+                    }
+                    self.current = compacted
+                    self.store.save(compacted)
+                } catch {
+                    if Task.isCancelled || error is CancellationError {
+                        self.isCompacting = false
+                        self.finish(assistant)
+                        return
+                    }
+                    if self.error.isEmpty {
+                        let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        self.error = "Context compaction failed. \(reason)"
+                    }
+                }
+                self.isCompacting = false
+            }
+
+            if !sources.isEmpty {
+                self.update(assistant, sources: sources)
+            }
+
             do {
                 var text = ""
+                let conversation = self.promptMessages(
+                    systemPrompt: mode.systemPrompt, webContext: webContext, excluding: assistant
+                )
                 let stream = LocalLLM.shared.stream(
-                    modelPath: modelPath, messages: conversation, maxTokens: maxTokens, temperature: temperature
+                    modelPath: modelPath, messages: conversation,
+                    maxTokens: mode.maxTokens, temperature: mode.temperature
                 )
                 for try await piece in stream {
                     try Task.checkCancellation()
@@ -201,6 +309,29 @@ final class ChatController: ObservableObject {
         return true
     }
 
+    /// Builds the prompt from the memory, the recent messages and any web results.
+    private func promptMessages(
+        systemPrompt: String, webContext: String, excluding assistantID: UUID
+    ) -> [LocalLLM.Message] {
+        var system = systemPrompt
+        if !current.memory.isEmpty {
+            system += "\n\nSummary of the earlier conversation:\n\(current.memory)"
+        }
+        if !webContext.isEmpty {
+            system += "\n\n" + WebLookup.guidance
+        }
+        var messages: [LocalLLM.Message] = [LocalLLM.Message(role: "system", content: system)]
+        let history = current.activeMessages.filter { $0.id != assistantID }
+        for message in history.suffix(16) {
+            var content = message.text
+            if !webContext.isEmpty, message.id == history.last?.id, message.role == .user {
+                content = "\(webContext)\n\nQuestion: \(message.text)"
+            }
+            messages.append(LocalLLM.Message(role: message.role == .user ? "user" : "assistant", content: content))
+        }
+        return messages
+    }
+
     private func appendAssistant() -> UUID {
         let assistant = ChatMessage(role: .assistant, text: "")
         current.messages.append(assistant)
@@ -212,22 +343,33 @@ final class ChatController: ObservableObject {
         current.messages[index].text = text
     }
 
+    private func update(_ id: UUID, sources: [WebSource]) {
+        guard let index = current.messages.firstIndex(where: { $0.id == id }) else { return }
+        current.messages[index].sources = sources
+    }
+
     private func finish(_ assistantID: UUID) {
         if let index = current.messages.firstIndex(where: { $0.id == assistantID }),
-           current.messages[index].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+           current.messages[index].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           (current.messages[index].sources ?? []).isEmpty {
             current.messages.remove(at: index)
         }
         current.updatedAt = Date()
         store.save(current)
         isGenerating = false
+        isSearchingWeb = false
+        isCompacting = false
     }
 
     func stop() {
         task?.cancel()
         task = nil
+        isSearchingWeb = false
+        isCompacting = false
         if isGenerating {
             if let last = current.messages.last, last.role == .assistant,
-               last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+               last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               (last.sources ?? []).isEmpty {
                 current.messages.removeLast()
             }
             current.updatedAt = Date()
@@ -247,87 +389,106 @@ struct ChatView: View {
     @State private var showingModels = false
     @State private var showingHistory = false
     @State private var showingTalk = false
+    @State private var browser: BrowserRequest?
+    @State private var editingMessage: ChatMessage?
+    @State private var showingPrompts = false
 
     var body: some View {
         SidebarOverlay(isOpen: $showingHistory) {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    modelBar
-                    modeBar
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 12) {
-                                if controller.current.messages.isEmpty {
-                                    emptyState
-                                }
-                                ForEach(controller.current.messages) { message in
-                                    bubble(message)
-                                }
+            VStack(spacing: 0) {
+                header
+                modelBar
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            if controller.current.messages.isEmpty {
+                                emptyState
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.top, 8)
-                        }
-                        .onChange(of: controller.current.messages.last?.text) { _, _ in
-                            guard let last = controller.current.messages.last else { return }
-                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
-                        }
-                        .onChange(of: controller.current.id) { _, _ in
-                            guard let last = controller.current.messages.last else { return }
-                            proxy.scrollTo(last.id, anchor: .bottom)
-                        }
-                    }
-                    if !controller.error.isEmpty {
-                        ErrorNotice(message: controller.error) {
-                            controller.error = ""
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 4)
-                    }
-                    if let pendingImage, let image = UIImage(data: pendingImage) {
-                        HStack {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 56, height: 56)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                            Text(controller.visionModel.name)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Remove", systemImage: "xmark.circle.fill") {
-                                self.pendingImage = nil
-                                pickerItem = nil
+                            ForEach(controller.current.messages) { message in
+                                bubble(message)
                             }
-                            .labelStyle(.iconOnly)
+                            if controller.isSearchingWeb || controller.isCompacting {
+                                WorkStatusRow(
+                                    icon: controller.isSearchingWeb ? "globe" : "rectangle.compress.vertical",
+                                    text: controller.isSearchingWeb ? "Looking it up on the web…" : "Compacting context…"
+                                )
+                                .id("work-status")
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 8)
+                    }
+                    .onChange(of: controller.current.messages.last?.text) { _, _ in
+                        guard let last = controller.current.messages.last else { return }
+                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+                    .onChange(of: controller.current.id) { _, _ in
+                        guard let last = controller.current.messages.last else { return }
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                    .onChange(of: controller.isCompacting) { _, compacting in
+                        if compacting { withAnimation { proxy.scrollTo("work-status", anchor: .bottom) } }
+                    }
+                    .onChange(of: controller.isSearchingWeb) { _, searching in
+                        if searching { withAnimation { proxy.scrollTo("work-status", anchor: .bottom) } }
+                    }
+                }
+                if !controller.error.isEmpty {
+                    ErrorNotice(message: controller.error) {
+                        controller.error = ""
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+                }
+                if let pendingImage, let image = UIImage(data: pendingImage) {
+                    HStack {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        Text(controller.visionModel.name)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Remove", systemImage: "xmark.circle.fill") {
+                            self.pendingImage = nil
+                            pickerItem = nil
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.top, 6)
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
                     }
-                    inputBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
                 }
-                .navigationTitle(controller.current.messages.isEmpty ? "Chat" : controller.current.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("History", systemImage: "line.3.horizontal") { showingHistory = true }
-                    }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button("New Chat", systemImage: "square.and.pencil") { controller.newConversation() }
-                        Button("Models", systemImage: "cube") { showingModels = true }
-                    }
+                inputBar
+            }
+            .background(Color.black.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showingModels) {
+                LocalModelPicker(category: .chat)
+            }
+            .fullScreenCover(isPresented: $showingTalk) {
+                TalkModeView()
+            }
+            .fullScreenCover(item: $browser) { request in
+                BrowserView(initialURL: request.url, initialQuery: request.query)
+            }
+            .sheet(item: $editingMessage) { message in
+                EditMessageSheet(text: message.text) { text in
+                    _ = controller.editAndResend(message.id, text: text)
                 }
-                .sheet(isPresented: $showingModels) {
-                    LocalModelPicker(category: .chat)
+            }
+            .sheet(isPresented: $showingPrompts) {
+                SavedPromptsView(draft: draft) { text in
+                    draft = text
                 }
-                .fullScreenCover(isPresented: $showingTalk) {
-                    TalkModeView()
-                }
-                .onChange(of: pickerItem) { _, item in
-                    Task {
-                        if let data = try? await item?.loadTransferable(type: Data.self) {
-                            pendingImage = data
-                        }
+            }
+            .onChange(of: pickerItem) { _, item in
+                Task {
+                    if let data = try? await item?.loadTransferable(type: Data.self) {
+                        pendingImage = data
                     }
                 }
             }
@@ -351,43 +512,57 @@ struct ChatView: View {
         .onChange(of: inbox.chatRequest) { _, _ in consumeContext() }
     }
 
-    private func consumeContext() {
-        guard let request = inbox.chatRequest else { return }
-        draft = request.text
-        inbox.chatRequest = nil
+    private var header: some View {
+        FloatingHeader {
+            CircleIconButton(title: "History", systemImage: "line.3.horizontal") {
+                showingHistory = true
+            }
+            .accessibilityIdentifier("chat-history")
+        } trailing: {
+            CircleIconButton(title: "Browser", systemImage: "globe", prominent: true) {
+                browser = BrowserRequest()
+            }
+            .accessibilityIdentifier("chat-browser")
+            CircleIconButton(title: "New chat", systemImage: "square.and.pencil") {
+                controller.newConversation()
+            }
+            .accessibilityIdentifier("chat-new")
+        }
     }
 
     private var modelBar: some View {
         HStack(spacing: 8) {
             Button { showingModels = true } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: "cpu")
+                        .font(.caption)
                         .foregroundStyle(controller.isReady ? .green : .orange)
                     Text(controller.chatModel.name)
-                        .font(.subheadline.weight(.medium))
+                        .font(.caption.weight(.medium))
                         .lineLimit(1)
-                    Spacer()
-                    Text(controller.isReady ? "Local" : "Not downloaded")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
-                .contentShape(Rectangle())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.06), in: Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-model")
+            Text(controller.isReady ? "Local" : "Not downloaded")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 2)
     }
 
-    private var modeBar: some View {
-        Picker("Mode", selection: $controller.mode) {
-            ForEach(ChatMode.allCases) { mode in
-                Label(mode.title, systemImage: mode.icon).tag(mode)
-            }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
+    private func consumeContext() {
+        guard let request = inbox.chatRequest else { return }
+        draft = request.text
+        inbox.chatRequest = nil
     }
 
     private var emptyState: some View {
@@ -395,7 +570,7 @@ struct ChatView: View {
             Text("What can I help with?")
                 .font(.title2.weight(.semibold))
                 .padding(.top, 24)
-            Text("Chat, send photos, or tap the voice button to talk out loud. Everything runs on this iPhone.")
+            Text("Chat, send photos, or turn on the globe to let the AI look things up on the web. Tap the top globe to open its own browser and read any page.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
@@ -425,19 +600,26 @@ struct ChatView: View {
         if message.role == .user {
             HStack {
                 Spacer(minLength: 48)
-                VStack(alignment: .trailing, spacing: 6) {
-                    if let file = message.imageFile, let image = ChatImages.image(file) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxHeight: 220)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                Button {
+                    editingMessage = message
+                } label: {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if let file = message.imageFile, let image = ChatImages.image(file) {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxHeight: 220)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                        }
+                        Text(message.text)
+                            .foregroundStyle(.primary)
+                            .padding(10)
+                            .background(Color.blue.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
                     }
-                    Text(message.text)
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .background(Color.blue.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit message: \(message.text)")
+                .accessibilityIdentifier("edit-message")
             }
             .id(message.id)
         } else {
@@ -466,54 +648,107 @@ struct ChatView: View {
                         .padding(10)
                         .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
                 }
+                if let sources = message.sources, !sources.isEmpty {
+                    WebSourceChips(sources: sources) { url in
+                        browser = BrowserRequest(url: url)
+                    }
+                }
+                if message.id == controller.current.messages.last?.id, !controller.isGenerating {
+                    RegenerateButton {
+                        controller.regenerateLast()
+                    }
+                }
             }
             .id(message.id)
         }
     }
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
-            PhotosPicker(selection: $pickerItem, matching: .images) {
-                Image(systemName: "plus")
-                    .font(.body.weight(.medium))
-                    .frame(width: 38, height: 38)
-                    .background(Color(.secondarySystemBackground), in: Circle())
-            }
-            .accessibilityLabel("Attach photo")
+        ComposerCard {
             TextField("Ask anything…", text: $draft, axis: .vertical)
-                .lineLimit(1...4)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
+                .lineLimit(1...5)
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
                 .disabled(controller.isGenerating)
-            Button("Talk", systemImage: "mic") { showingTalk = true }
-                .labelStyle(.iconOnly)
-                .frame(width: 38, height: 38)
-                .background(Color(.secondarySystemBackground), in: Circle())
-                .accessibilityLabel("Talk mode")
-            if controller.isGenerating {
-                Button("Stop", systemImage: "stop.fill") { controller.stop() }
-                    .labelStyle(.iconOnly)
-                    .frame(width: 38, height: 38)
-                    .background(.red.opacity(0.7), in: Circle())
-            } else {
-                Button("Send", systemImage: "arrow.up") {
-                    let text = draft
-                    let image = pendingImage
-                    if controller.send(text, imageData: image) {
-                        draft = ""
-                        pendingImage = nil
-                        pickerItem = nil
-                    }
+                .accessibilityIdentifier("chat-input")
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $pickerItem, matching: .images) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .foregroundStyle(.white)
+                        .background(.white.opacity(0.09), in: Circle())
                 }
-                .labelStyle(.iconOnly)
-                .frame(width: 38, height: 38)
-                .background(Color(.label), in: Circle())
-                .foregroundStyle(Color(.systemBackground))
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImage == nil)
+                .accessibilityLabel("Attach photo")
+                CircleIconButton(
+                    title: "Look it up on the web",
+                    systemImage: "globe",
+                    active: controller.webSearch
+                ) {
+                    controller.webSearch.toggle()
+                }
+                .accessibilityIdentifier("chat-web-search")
+                modeMenu
+                CircleIconButton(title: "Saved prompts", systemImage: "bookmark") {
+                    showingPrompts = true
+                }
+                .accessibilityIdentifier("chat-prompts")
+                Spacer(minLength: 0)
+                CircleIconButton(title: "Talk mode", systemImage: "mic") {
+                    showingTalk = true
+                }
+                .accessibilityIdentifier("chat-talk")
+                if controller.isGenerating {
+                    CircleIconButton(title: "Stop", systemImage: "stop.fill") {
+                        controller.stop()
+                    }
+                    .accessibilityIdentifier("chat-stop")
+                } else {
+                    CircleIconButton(title: "Send", systemImage: "arrow.up", prominent: true) {
+                        sendDraft()
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImage == nil)
+                    .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImage == nil ? 0.5 : 1)
+                    .accessibilityIdentifier("chat-send")
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+    }
+
+    private var modeMenu: some View {
+        Menu {
+            ForEach(ChatMode.allCases) { mode in
+                Button {
+                    controller.mode = mode
+                } label: {
+                    Label(mode.title, systemImage: mode.icon)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: controller.mode.icon)
+                Text(controller.mode.title)
+                Image(systemName: "chevron.down")
+                    .font(.caption2)
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .background(.white.opacity(0.09), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        }
+        .accessibilityLabel("Answer mode")
+        .accessibilityIdentifier("chat-mode")
+    }
+
+    private func sendDraft() {
+        let text = draft
+        let image = pendingImage
+        if controller.send(text, imageData: image) {
+            draft = ""
+            pendingImage = nil
+            pickerItem = nil
+        }
     }
 }

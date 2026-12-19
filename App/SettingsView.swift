@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var showingSessionLog = false
 
     var body: some View {
         NavigationStack {
@@ -56,6 +57,15 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Diagnostics") {
+                    Button {
+                        showingSessionLog = true
+                    } label: {
+                        Label("Session Log", systemImage: "list.bullet.rectangle")
+                    }
+                    .accessibilityIdentifier("session-log")
+                }
+
                 Section("Models") {
                     ModelPickers()
                         .listRowInsets(EdgeInsets())
@@ -68,6 +78,9 @@ struct SettingsView: View {
                     Button("Done", systemImage: "checkmark") { dismiss() }
                         .accessibilityIdentifier("settings-done")
                 }
+            }
+            .sheet(isPresented: $showingSessionLog) {
+                SessionLogView()
             }
         }
     }

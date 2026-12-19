@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 
 /// A GitHub personal access token entered by the user. It is kept in the Keychain and only
 /// ever sent to api.github.com.
@@ -98,6 +99,27 @@ struct GitHubIssue: Codable, Identifiable, Hashable, Sendable {
     static func list(from data: Data) throws -> [GitHubIssue] {
         try GitHubJSON.decoder().decode([GitHubIssue].self, from: data)
             .filter { $0.pullRequest == nil }
+    }
+}
+
+/// One comment on an issue.
+struct GitHubIssueComment: Codable, Identifiable, Equatable, Sendable {
+    struct Author: Codable, Hashable, Sendable {
+        let login: String
+    }
+
+    let id: Int
+    let body: String?
+    let user: Author?
+    let createdAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id, body, user
+        case createdAt = "created_at"
+    }
+
+    static func list(from data: Data) throws -> [GitHubIssueComment] {
+        try GitHubJSON.decoder().decode([GitHubIssueComment].self, from: data)
     }
 }
 
@@ -341,6 +363,27 @@ struct GitHubClient: Sendable {
         return request(url: url, token: token)
     }
 
+    static func issueCommentsRequest(token: String, owner: String, repo: String, number: Int) -> URLRequest {
+        let url = apiURL(["repos", owner, repo, "issues", "\(number)", "comments"], query: [
+            URLQueryItem(name: "per_page", value: "100"),
+        ])
+        return request(url: url, token: token)
+    }
+
+    static func createCommentRequest(
+        token: String, owner: String, repo: String, number: Int, body: String
+    ) throws -> URLRequest {
+        let payload = try JSONEncoder().encode(CreateCommentBody(body: body))
+        return request(
+            url: apiURL(["repos", owner, repo, "issues", "\(number)", "comments"]),
+            token: token, method: "POST", body: payload
+        )
+    }
+
+    static func workflowRunsRequest(token: String, owner: String, repo: String, branch: String) -> URLRequest {
+        GitHubActionsAPI.request(token: token, owner: owner, repo: repo, branch: branch)
+    }
+
     static func createIssueRequest(
         token: String, owner: String, repo: String, title: String, body: String
     ) throws -> URLRequest {
@@ -410,6 +453,10 @@ struct GitHubClient: Sendable {
 
     private struct CreateIssueBody: Encodable {
         let title: String
+        let body: String
+    }
+
+    private struct CreateCommentBody: Encodable {
         let body: String
     }
 
@@ -493,6 +540,12 @@ struct GitHubClient: Sendable {
         try? GitHubJSON.decoder().decode(GitHubFileContent.self, from: data)
     }
 
+    /// Reads the latest workflow run from an Actions runs reply. Nil when the
+    /// repository has no workflow runs yet.
+    static func latestWorkflowRun(from data: Data) -> GitHubWorkflowRun? {
+        GitHubActionsAPI.latest(from: data)
+    }
+
     static func text(from file: GitHubFileContent) -> String? {
         guard let content = file.content else { return nil }
         let data: Data
@@ -546,6 +599,47 @@ struct GitHubClient: Sendable {
             throw GitHubError.invalidResponse
         }
         return issues
+    }
+
+    /// The comments on an issue, oldest first.
+    func issueComments(owner: String, repo: String, number: Int) async throws -> [GitHubIssueComment] {
+        let data = try await send(Self.issueCommentsRequest(
+            token: token, owner: owner, repo: repo, number: number
+        ))
+        guard let comments = try? GitHubIssueComment.list(from: data) else {
+            throw GitHubError.invalidResponse
+        }
+        return comments
+    }
+
+    /// Posts a new comment on an issue and returns what GitHub saved.
+    func createComment(owner: String, repo: String, number: Int, body: String) async throws -> GitHubIssueComment {
+        let request = try Self.createCommentRequest(
+            token: token, owner: owner, repo: repo, number: number, body: body
+        )
+        let data = try await send(request)
+        guard let comment = try? GitHubJSON.decoder().decode(GitHubIssueComment.self, from: data) else {
+            throw GitHubError.invalidResponse
+        }
+        return comment
+    }
+
+    /// The latest GitHub Actions workflow run on a branch. Nil when the repository
+    /// has no runs, or the token cannot read Actions.
+    func latestWorkflowRun(owner: String, repo: String, branch: String) async throws -> GitHubWorkflowRun? {
+        do {
+            let data = try await send(Self.workflowRunsRequest(
+                token: token, owner: owner, repo: repo, branch: branch
+            ))
+            return Self.latestWorkflowRun(from: data)
+        } catch let error as GitHubError {
+            switch error {
+            case .notFound, .forbidden:
+                return nil
+            default:
+                throw error
+            }
+        }
     }
 
     func contents(owner: String, repo: String, path: String, branch: String) async throws -> GitHubContents {
@@ -717,6 +811,7 @@ final class GitHubController: ObservableObject {
                 self.user = user
                 do {
                     repos = try await client.repositories()
+                    syncWidget(token: cleaned)
                 } catch {
                     if !Task.isCancelled { self.error = Self.message(for: error) }
                 }
@@ -739,6 +834,7 @@ final class GitHubController: ObservableObject {
                 let (user, repos) = try await (userTask, reposTask)
                 self.user = user
                 self.repos = repos
+                syncWidget(token: token)
             } catch {
                 if !Task.isCancelled { self.error = Self.message(for: error) }
             }
@@ -755,6 +851,19 @@ final class GitHubController: ObservableObject {
         repos = []
         error = ""
         query = ""
+        GitHubWidgetStore.clear()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Saves the repositories and token for the GitHub Actions widget.
+    private func syncWidget(token: String) {
+        GitHubWidgetStore.save(
+            repos: repos.map {
+                GitHubWidgetRepo(owner: $0.owner.login, name: $0.name, branch: $0.defaultBranch)
+            },
+            token: token
+        )
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     func clearError() {

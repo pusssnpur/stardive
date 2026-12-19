@@ -5,6 +5,8 @@ struct ModelsHubView: View {
     @ObservedObject private var store = LocalModelStore.shared
     @ObservedObject private var benchmarks = LocalBenchmarkStore.shared
     @State private var showingSettings = false
+    @State private var showingBrowser = false
+    @State private var confirmingDeleteAll = false
     @State private var query = ""
 
     private var trimmedQuery: String {
@@ -88,6 +90,12 @@ struct ModelsHubView: View {
                         Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
                     .accessibilityIdentifier("github-integration")
+                    Button {
+                        showingBrowser = true
+                    } label: {
+                        Label("Web Browser", systemImage: "globe")
+                    }
+                    .accessibilityIdentifier("browser-integration")
                 }
 
                 Section("Automation") {
@@ -113,9 +121,24 @@ struct ModelsHubView: View {
             }
             .navigationTitle("Model Hub")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search local models")
+            .confirmationDialog(
+                "Remove All Models?",
+                isPresented: $confirmingDeleteAll,
+                titleVisibility: .visible
+            ) {
+                Button("Remove All Models", role: .destructive) {
+                    store.deleteAll()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This deletes every downloaded model from this iPhone. Your selected models stay chosen so you can download them again.")
+            }
             .sheet(isPresented: $showingSettings) {
                 SettingsView()
                     .disabled(!session.canConfigure)
+            }
+            .fullScreenCover(isPresented: $showingBrowser) {
+                BrowserView()
             }
         }
     }
@@ -163,6 +186,36 @@ struct ModelsHubView: View {
                     }
                 }
             }
+            HStack(spacing: 10) {
+                Image(systemName: "internaldrive")
+                    .font(.subheadline)
+                    .foregroundStyle(.cyan)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Model storage")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(storageText)
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                if store.hasDownloadedModels {
+                    Button(role: .destructive) {
+                        confirmingDeleteAll = true
+                    } label: {
+                        Text("Remove All")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.red.opacity(0.18), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove every downloaded model")
+                    .accessibilityIdentifier("remove-all-models")
+                }
+            }
         }
         .padding(16)
         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
@@ -182,8 +235,19 @@ struct ModelsHubView: View {
         }
     }
 
+    /// The space the downloaded models use on this iPhone, in words for the card.
+    private var storageText: String {
+        let bytes = store.storageBytes
+        guard bytes > 0 else { return "No downloaded models" }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(size) used"
+    }
+
     private func statusText(for category: ModelCategory) -> String {
         let option = store.selectedOption(for: category)
+        if let position = store.queuePosition(for: option) {
+            return "Queued #\(position)"
+        }
         switch store.state(for: option) {
         case .ready: return "Ready"
         case .missing: return "Not downloaded"
@@ -194,6 +258,7 @@ struct ModelsHubView: View {
 
     private func statusColor(for category: ModelCategory) -> Color {
         let option = store.selectedOption(for: category)
+        if store.queuePosition(for: option) != nil { return .orange }
         switch store.state(for: option) {
         case .ready: return .green
         case .missing: return .secondary

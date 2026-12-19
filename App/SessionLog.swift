@@ -22,6 +22,12 @@ final class SessionLog: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return lines
     }
+
+    /// True when a log line reports a failure, so the log screen can show it in orange.
+    nonisolated static func isError(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return lower.contains("failed") || lower.contains("error")
+    }
 }
 
 /// Records each call to `model`: how long it took and what it returned, or why it failed.

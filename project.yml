@@ -59,6 +59,10 @@ targets:
         NSMicrophoneUsageDescription: Stardive listens for your spoken instructions while a session is running.
         NSSpeechRecognitionUsageDescription: Stardive turns your speech into instructions on this iPhone.
         NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [stardive]
+        StardiveAppGroup: group.$(STARDIVE_BUNDLE_PREFIX).stardive
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         UIBackgroundModes: [audio]
@@ -81,12 +85,15 @@ targets:
     type: app-extension
     platform: iOS
     sources: [Widgets, Shared]
+    entitlements:
+      path: Widgets/StardiveWidgets.entitlements
     info:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Stardive
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        StardiveAppGroup: group.$(STARDIVE_BUNDLE_PREFIX).stardive
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

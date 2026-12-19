@@ -11,6 +11,8 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var text: String
     /// File name of an attached image in `ChatImages.directory`.
     var imageFile: String?
+    /// Pages the assistant used from the web for this reply.
+    var sources: [WebSource]?
 }
 
 /// One saved conversation (chat or code), kept in chat history.
@@ -19,6 +21,34 @@ struct Conversation: Identifiable, Codable, Equatable {
     var title: String = "New Chat"
     var messages: [ChatMessage] = []
     var updatedAt: Date = Date()
+    /// Summary of the older messages that `compactedCount` replaced.
+    var memory: String = ""
+    /// How many leading messages in `messages` the memory stands in for.
+    var compactedCount: Int = 0
+    /// True when the user pinned the conversation to the top of history.
+    var pinned: Bool = false
+
+    init() {}
+
+    init(title: String) {
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, messages, updatedAt, memory, compactedCount, pinned
+    }
+
+    /// Older saved conversations have no memory, sources or pin yet.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "New Chat"
+        messages = try container.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        memory = try container.decodeIfPresent(String.self, forKey: .memory) ?? ""
+        compactedCount = try container.decodeIfPresent(Int.self, forKey: .compactedCount) ?? 0
+        pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+    }
 
     var summary: String {
         let last = messages.last(where: { !$0.text.isEmpty })?.text ?? ""
@@ -40,9 +70,9 @@ final class ConversationStore: ObservableObject {
             .appendingPathComponent("Stardive", isDirectory: true)
     }
 
-    init(filename: String) {
-        try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        url = Self.directory.appendingPathComponent(filename)
+    init(filename: String, directory: URL = ConversationStore.directory) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent(filename)
         if let data = try? Data(contentsOf: url),
            let saved = try? JSONDecoder().decode([Conversation].self, from: data) {
             conversations = saved.sorted { $0.updatedAt > $1.updatedAt }
@@ -50,12 +80,22 @@ final class ConversationStore: ObservableObject {
     }
 
     func save(_ conversation: Conversation) {
+        var updated = conversation
         if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
-            conversations[index] = conversation
+            // Saving a conversation never clears a pin the sidebar set.
+            updated.pinned = conversations[index].pinned
+            conversations[index] = updated
         } else {
-            conversations.insert(conversation, at: 0)
+            conversations.insert(updated, at: 0)
         }
         conversations.sort { $0.updatedAt > $1.updatedAt }
+        persist()
+    }
+
+    /// Pins a conversation to the top of history, or unpins it. Saved on this iPhone.
+    func setPinned(_ id: UUID, _ pinned: Bool) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        conversations[index].pinned = pinned
         persist()
     }
 

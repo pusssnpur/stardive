@@ -93,6 +93,11 @@ final class SessionController: ObservableObject {
         problem = ""
     }
 
+    /// The log lines recorded since Stardive launched, oldest first.
+    var logLines: [String] {
+        log.recent
+    }
+
     /// `listening: false` starts a test session: the microphone runs only to keep the app alive
     /// in the background, and nothing it picks up is recognised or sent anywhere.
     func start(listening: Bool = true) async {

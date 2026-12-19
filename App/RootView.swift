@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var session: SessionController
     @ObservedObject private var inbox = ContextInbox.shared
+    @State private var showingTalk = false
 
     var body: some View {
         TabView(selection: $inbox.tab) {
@@ -21,5 +22,13 @@ struct RootView: View {
                 .tag(AppTab.models)
         }
         .tint(.cyan)
+        .fullScreenCover(isPresented: $showingTalk) {
+            TalkModeView()
+        }
+        .onOpenURL { url in
+            // The Talk Mode widget opens stardive://talk to start a session right away.
+            guard TalkWidgetStore.isTalkLink(url) else { return }
+            showingTalk = true
+        }
     }
 }

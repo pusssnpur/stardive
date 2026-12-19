@@ -2,7 +2,9 @@ import AVFoundation
 import Speech
 import SwiftUI
 
-/// Talk mode: listen with Apple Speech, answer with the local chat model, and speak with iPhone TTS.
+/// Talk mode: listen with Apple Speech, answer with the local chat model, and speak each
+/// sentence of the reply as it streams. The microphone stays open while the voice talks,
+/// so speaking over it interrupts the reply and the new request takes over.
 @MainActor
 final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     enum State: Equatable {
@@ -23,6 +25,7 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
     @Published var messages: [ChatMessage] = []
     @Published var error = ""
     @Published var level: Float = 0
+    @Published var isLookingUp = false
 
     private let mic = MicCapture()
     private let speech = SpeechPipeline()
@@ -30,6 +33,16 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
     private var task: Task<Void, Never>?
     private var meter: Timer?
     private var started = false
+    /// True while the microphone and recognizer are running.
+    private var inputActive = false
+    /// Sentences queued for the voice and not finished yet.
+    private var pendingUtterances = 0
+    /// True once the reply stream has ended, so the voice can finish and listen again.
+    private var replyComplete = false
+    /// True once the user interrupted the reply, so late callbacks are ignored.
+    private var interrupted = false
+    /// What the voice has said in this reply, to tell the user's voice from its echo.
+    private var spokenText = ""
 
     var model: LocalModelOption { LocalModelStore.shared.selectedOption(for: .chat) }
     var isReady: Bool { LocalModelStore.shared.state(for: model) == .ready }
@@ -55,12 +68,6 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
             do {
                 try await SpeechPipeline.requestPermissions()
                 try Task.checkCancellation()
-                self.speech.onPartial = { [weak self] text in
-                    self?.partial = text
-                }
-                self.speech.onUtterance = { [weak self] text in
-                    self?.heard(text)
-                }
                 self.beginListening()
             } catch {
                 self.error = (error as? SpeechPipeline.Failure)?.description ?? error.localizedDescription
@@ -79,35 +86,54 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
         speech.onUtterance = nil
         speech.stop()
         mic.stop()
-        if synthesizer.isSpeaking {
+        inputActive = false
+        if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
+        pendingUtterances = 0
+        replyComplete = false
+        interrupted = false
+        spokenText = ""
         partial = ""
         level = 0
+        isLookingUp = false
         state = .idle
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func configureAudio() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
         try? session.setActive(true)
     }
 
-    private func beginListening() {
-        guard started, state != .thinking else { return }
+    /// Starts the microphone and recognizer with voice processing, so the assistant's own
+    /// voice is cancelled from what the microphone hears while it speaks.
+    private func startInput() throws {
+        configureAudio()
+        speech.onPartial = { [weak self] text in
+            self?.heardPartial(text)
+        }
+        speech.onUtterance = { [weak self] text in
+            self?.heard(text)
+        }
         do {
-            configureAudio()
-            speech.onPartial = { [weak self] text in
-                self?.partial = text
-            }
-            speech.onUtterance = { [weak self] text in
-                self?.heard(text)
-            }
             try mic.start(.native { [weak self] buffer in
                 self?.speech.append(buffer)
-            })
+            }, echoCancellation: true)
             try speech.start()
+            inputActive = true
+        } catch {
+            mic.stop()
+            inputActive = false
+            throw error
+        }
+    }
+
+    private func beginListening() {
+        guard started else { return }
+        do {
+            if !inputActive { try startInput() }
             state = .listening
             partial = ""
             startMeter()
@@ -131,16 +157,69 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
         meter = nil
         speech.stop()
         mic.stop()
+        inputActive = false
         level = 0
         partial = ""
     }
 
+    /// Shows the words being heard and, while the assistant is thinking or talking,
+    /// takes the user's speech as an interruption.
+    private func heardPartial(_ text: String) {
+        guard started else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if state == .thinking || state == .speaking {
+            // Only words that are not the assistant's own voice count as cutting in.
+            guard !trimmed.isEmpty else { return }
+            if TalkEcho.isEcho(of: spokenText, heard: trimmed) { return }
+            partial = text
+            bargeIn()
+            return
+        }
+        partial = text
+    }
+
     private func heard(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, state == .listening else { return }
+        guard started, !trimmed.isEmpty else { return }
+        if state == .thinking || state == .speaking {
+            if TalkEcho.isEcho(of: spokenText, heard: trimmed) {
+                partial = ""
+                return
+            }
+            bargeIn()
+        }
+        guard state == .listening else { return }
         stopListening()
         messages.append(ChatMessage(role: .user, text: trimmed))
         generate()
+    }
+
+    /// Stops the voice and the reply stream at once and keeps the microphone open,
+    /// so the rest of the user's request is heard and takes over.
+    private func bargeIn() {
+        guard state == .thinking || state == .speaking else { return }
+        interrupted = true
+        replyComplete = false
+        pendingUtterances = 0
+        isLookingUp = false
+        task?.cancel()
+        task = nil
+        if synthesizer.isSpeaking || synthesizer.isPaused {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        state = .listening
+        startMeter()
+    }
+
+    /// True when the words mean the answer should come from the web, not memory.
+    static func wantsLookup(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let triggers = [
+            "look up", "lookup", "look something up", "search", "google", "browse", "find out",
+            "check the web", "weather", "news", "latest", "today", "tonight", "tomorrow",
+            "score", "price", "stock", "near me", "release date", "current version",
+        ]
+        return triggers.contains { lower.contains($0) }
     }
 
     private func generate() {
@@ -153,14 +232,62 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
             return
         }
         let modelPath = LocalModelStore.shared.url(for: model).path
-        var conversation: [LocalLLM.Message] = [LocalLLM.Message(role: "system", content: systemPrompt)]
-        for message in messages.suffix(12) {
-            conversation.append(LocalLLM.Message(role: message.role == .user ? "user" : "assistant", content: message.text))
-        }
+        let question = messages.last(where: { $0.role == .user })
+        let questionID = question?.id
+        let useWeb = question.map { Self.wantsLookup($0.text) } ?? false
         let assistant = ChatMessage(role: .assistant, text: "")
         messages.append(assistant)
+        interrupted = false
+        replyComplete = false
+        pendingUtterances = 0
+        spokenText = ""
+        partial = ""
+        if inputActive {
+            // Keep the microphone open while the reply is spoken, so the user can cut in.
+            speech.stop()
+            do {
+                try speech.start()
+            } catch {
+                inputActive = false
+                beginListening()
+            }
+        } else {
+            do {
+                try startInput()
+            } catch {
+                self.error = "Could not start the microphone: \(error.localizedDescription)"
+            }
+        }
         task = Task { [weak self] in
             guard let self else { return }
+            var webContext = ""
+            if useWeb, let question {
+                self.isLookingUp = true
+                do {
+                    let answer = try await WebLookup.lookup(question.text)
+                    webContext = WebLookup.context(for: answer)
+                } catch {
+                    if Task.isCancelled { return }
+                }
+                self.isLookingUp = false
+                guard !Task.isCancelled, self.started else { return }
+            }
+            var system = self.systemPrompt
+            if !webContext.isEmpty {
+                system += "\n\n" + WebLookup.guidance
+                    + "\nThe reply is spoken out loud, so keep it short and natural."
+            }
+            var conversation: [LocalLLM.Message] = [LocalLLM.Message(role: "system", content: system)]
+            for message in self.messages.suffix(12) where message.id != assistant.id {
+                var content = message.text
+                if !webContext.isEmpty, message.id == questionID, message.role == .user {
+                    content = "\(webContext)\n\nQuestion: \(message.text)"
+                }
+                conversation.append(
+                    LocalLLM.Message(role: message.role == .user ? "user" : "assistant", content: content)
+                )
+            }
+            var sentences = TalkSentenceStream()
             do {
                 var text = ""
                 let stream = LocalLLM.shared.stream(
@@ -169,8 +296,9 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
                 for try await piece in stream {
                     try Task.checkCancellation()
                     text += piece
-                    if let index = self.messages.firstIndex(where: { $0.id == assistant.id }) {
-                        self.messages[index].text = text
+                    self.updateMessage(assistant.id, text: text)
+                    for sentence in sentences.append(piece) {
+                        self.speakSentence(sentence)
                     }
                 }
             } catch {
@@ -178,57 +306,94 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
                     self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 }
             }
+            self.isLookingUp = false
             guard !Task.isCancelled, self.started else { return }
-            let answer = splitThinking(
-                self.messages.first(where: { $0.id == assistant.id })?.text ?? ""
-            ).answer
-            let spoken = Self.speakable(answer)
-            if spoken.isEmpty {
-                if self.messages.last?.text.isEmpty == true {
-                    self.messages.removeLast()
-                }
-                self.state = .idle
-                self.beginListening()
-            } else {
-                self.speak(spoken)
+            if let last = sentences.finish() {
+                self.speakSentence(last)
             }
+            self.replyFinished(assistant.id)
         }
     }
 
-    /// Removes markdown and symbols so the TTS voice reads clean sentences.
-    private static func speakable(_ text: String) -> String {
-        var result = text
-        for symbol in ["*", "_", "`", "#", ">", "|"] {
-            result = result.replacingOccurrences(of: symbol, with: "")
+    private func updateMessage(_ id: UUID, text: String) {
+        if let index = messages.firstIndex(where: { $0.id == id }) {
+            messages[index].text = text
         }
-        result = result.replacingOccurrences(of: "\n", with: ". ")
-        result = result.replacingOccurrences(of: "  ", with: " ")
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func speak(_ text: String) {
-        state = .speaking
-        configureAudio()
+    /// Queues one finished sentence for the voice, so it is read while more of the
+    /// reply is still streaming.
+    private func speakSentence(_ sentence: String) {
+        let text = TalkSentenceStream.speakable(sentence)
+        guard !text.isEmpty, started, !interrupted else { return }
+        if spokenText.count > 2000 { spokenText = String(spokenText.suffix(1200)) }
+        spokenText += (spokenText.isEmpty ? "" : " ") + text
+        pendingUtterances += 1
+        if !inputActive { configureAudio() }
         synthesizer.delegate = self
         let utterance = AVSpeechUtterance(string: text)
-        let language = Locale.preferredLanguages.first ?? "en-US"
-        utterance.voice = AVSpeechSynthesisVoice(language: language) ?? AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = 0.5
+        if let voice = TalkSettings.shared.voice {
+            utterance.voice = voice
+        }
+        utterance.rate = TalkSettings.shared.rate
         utterance.pitchMultiplier = 1.05
+        state = .speaking
         synthesizer.speak(utterance)
+    }
+
+    private func utteranceFinished() {
+        guard started, !interrupted, pendingUtterances > 0 else { return }
+        pendingUtterances -= 1
+        if pendingUtterances == 0, !replyComplete {
+            // Between sentences the model is still thinking; keep listening for an interruption.
+            state = .thinking
+        }
+        checkReplyEnd()
+    }
+
+    private func replyFinished(_ assistantID: UUID) {
+        guard started, !interrupted else { return }
+        replyComplete = true
+        if let index = messages.firstIndex(where: { $0.id == assistantID }),
+           messages[index].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages.remove(at: index)
+        }
+        checkReplyEnd()
+    }
+
+    /// Once the reply is fully spoken, goes back to listening for the next request.
+    private func checkReplyEnd() {
+        guard started, !interrupted, replyComplete, pendingUtterances == 0 else { return }
+        replyComplete = false
+        if inputActive {
+            // Clear anything the microphone picked up from the voice while it spoke.
+            speech.stop()
+            do {
+                try speech.start()
+            } catch {
+                inputActive = false
+                beginListening()
+                return
+            }
+            state = .listening
+            partial = ""
+            startMeter()
+        } else {
+            beginListening()
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self, self.started, self.state == .speaking else { return }
-            self.beginListening()
+            guard let self else { return }
+            self.utteranceFinished()
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self, self.started, self.state == .speaking else { return }
-            self.beginListening()
+            guard let self else { return }
+            self.utteranceFinished()
         }
     }
 }
@@ -236,6 +401,7 @@ final class TalkController: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
 struct TalkModeView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var talk = TalkController()
+    @State private var showingSettings = false
 
     var body: some View {
         ZStack {
@@ -250,6 +416,12 @@ struct TalkModeView: View {
                     Text("Talk Mode")
                         .font(.headline)
                     Spacer()
+                    Button("Settings", systemImage: "slider.horizontal.3") { showingSettings = true }
+                        .labelStyle(.iconOnly)
+                        .frame(width: 36, height: 36)
+                        .background(.white.opacity(0.1), in: Circle())
+                        .accessibilityLabel("Talk settings")
+                        .accessibilityIdentifier("talk-settings")
                     Button("Close", systemImage: "xmark") { close() }
                         .labelStyle(.iconOnly)
                         .frame(width: 36, height: 36)
@@ -299,6 +471,17 @@ struct TalkModeView: View {
 
                 Text(talk.state.label)
                     .font(.title3.weight(.semibold))
+                if talk.isLookingUp {
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe")
+                            .foregroundStyle(.secondary)
+                        Text("Looking it up on the web…")
+                            .font(.subheadline.italic())
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("talk-lookup")
+                }
                 if !talk.partial.isEmpty {
                     Text(talk.partial)
                         .font(.subheadline)
@@ -329,6 +512,9 @@ struct TalkModeView: View {
                 }
                 .padding(.bottom, 26)
             }
+        }
+        .sheet(isPresented: $showingSettings) {
+            TalkSettingsView()
         }
         .preferredColorScheme(.dark)
         .onAppear { talk.start() }

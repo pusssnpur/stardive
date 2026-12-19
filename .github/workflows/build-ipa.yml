@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to publish this build to (for example v1.1.0). Leave empty to build only."
+        description: "Release tag to publish this build to (for example v1.2.0). Leave empty to build only."
         required: false
         default: ""
 
@@ -81,7 +81,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
-          DEFAULT_RELEASE_TAG: v1.1.0
+          DEFAULT_RELEASE_TAG: v1.2.0
         run: |
           set -euo pipefail
           TAG="${RELEASE_TAG_INPUT:-}"
@@ -92,13 +92,15 @@ jobs:
           Unsigned IPA.
 
           Includes:
-          - GitHub integration with repositories, READMEs, issues and code upload
-          - Repository file browser with text previews and Send to Chat or Code
-          - Pull request creation from the Code tab with multiple files and a new branch
-          - Model speed benchmarks showing tokens per second, first token time and memory used
-          - 13 more local vision, chat and code models with a searchable picker
-          - A more robust llama.cpp server that sizes the context to the iPhone and recovers from memory errors
-          - Full error messages on every screen and in the Dynamic Island
+          - An AI browser with web search, page reading, Ask AI, Read Aloud and browser history
+          - Context compaction so long conversations keep going without filling the model's context
+          - Redeveloped chat UI with a floating header, glass composer card, web search toggle and sources
+          - Saved prompts sheet with reordering, chat search, Markdown/JSON export and pinned conversations
+          - Reply regeneration and message editing in Chat and Code
+          - Streaming Talk Mode with barge-in, voice and rate settings with a Test Voice preview, and a Talk widget
+          - Model download queue, Live Activity progress in the Dynamic Island, notifications and storage summary
+          - GitHub issue conversations with comments, latest workflow run status and a GitHub Actions widget
+          - Session Log screen in Settings
 
           This IPA is unsigned. Sign it with your own certificate before you install it on a device.
           EOF

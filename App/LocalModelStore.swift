@@ -1,8 +1,10 @@
 import Foundation
+import UIKit
 
 /// Downloads, selects and removes the local AI model files for every category.
-/// One model downloads at a time. Vision models download the main file and the projector.
-/// Downloads use a background URLSession so they keep going when the app is in the background.
+/// One model downloads at a time and queued models run one after another. Vision
+/// models download the main file and the projector. Downloads use a background
+/// URLSession so they and the queue keep going when the app is in the background.
 @MainActor
 final class LocalModelStore: NSObject, ObservableObject {
     enum State: Equatable {
@@ -15,6 +17,7 @@ final class LocalModelStore: NSObject, ObservableObject {
     static let shared = LocalModelStore()
 
     @Published private(set) var states: [String: State] = [:]
+    @Published private(set) var queue = ModelDownloadQueue()
     @Published var selectedVisionID: String {
         didSet { UserDefaults.standard.set(selectedVisionID, forKey: ModelCategory.vision.storageKey) }
     }
@@ -37,6 +40,7 @@ final class LocalModelStore: NSObject, ObservableObject {
     private var activeOptionID: String?
     private var activeIsMmproj = false
     private var activeHasMmproj = false
+    private let activity = DownloadActivityController()
 
     var isDownloading: Bool { activeOptionID != nil }
 
@@ -54,13 +58,29 @@ final class LocalModelStore: NSObject, ObservableObject {
         configuration.isDiscretionary = false
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        NotificationCenter.default.addObserver(
+            forName: .stardiveDownloadCancelRequested, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.cancelActiveDownload()
+            }
+        }
         restoreActiveDownload()
         refresh()
     }
 
     private func restoreActiveDownload() {
+        queue = ModelDownloadQueue(saved: UserDefaults.standard.stringArray(forKey: ModelDownloadQueue.storageKey))
         guard let id = UserDefaults.standard.string(forKey: Self.activeIDKey),
-              let option = LocalModelCatalog.option(id: id) else { return }
+              let option = LocalModelCatalog.option(id: id) else {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.activity.endStale()
+                self.startNextQueued()
+            }
+            return
+        }
         let isMmproj = UserDefaults.standard.bool(forKey: Self.activePartKey)
         activeOptionID = id
         activeIsMmproj = isMmproj
@@ -69,10 +89,19 @@ final class LocalModelStore: NSObject, ObservableObject {
         session.getAllTasks { tasks in
             let alive = !tasks.isEmpty
             Task { @MainActor in
-                guard self.activeOptionID == id, self.activeTask == nil, !alive else { return }
-                // No download is running. Let the user start it again.
-                self.clearActive()
-                self.states[id] = .missing
+                guard self.activeOptionID == id, self.activeTask == nil else { return }
+                guard alive else {
+                    // No download is running. Let the user start it again.
+                    self.clearActive()
+                    self.states[id] = .missing
+                    await self.activity.endStale()
+                    self.startNextQueued()
+                    return
+                }
+                // The download keeps running in the background; show it in the Dynamic Island.
+                await self.activity.start(
+                    modelName: option.name, category: option.category.title, progress: 0
+                )
             }
         }
     }
@@ -121,25 +150,78 @@ final class LocalModelStore: NSObject, ObservableObject {
     }
 
     func download(_ option: LocalModelOption) {
-        guard activeOptionID == nil else { return }
+        guard activeOptionID != option.id, !queue.contains(option.id) else { return }
+        ModelDownloadNotifier.shared.requestPermissionIfNeeded()
+        // Nothing is downloading, so this one starts right away; otherwise it waits its turn.
+        if activeOptionID != nil {
+            queue.append(option.id)
+            persistQueue()
+            return
+        }
+        start(option)
+    }
+
+    /// Starts downloading a model now.
+    private func start(_ option: LocalModelOption) {
         do {
             try FileManager.default.createDirectory(at: LocalActionModel.modelsDirectory, withIntermediateDirectories: true)
         } catch {
             states[option.id] = .failed("Could not create the model folder: \(error.localizedDescription)")
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.activity.endStale()
+                self.startNextQueued()
+            }
             return
         }
         activeOptionID = option.id
         activeHasMmproj = option.mmprojURL != nil
+        let initial: Double
         // A vision model whose main file already exists only needs its projector.
         if FileManager.default.fileExists(atPath: url(for: option).path),
            let mmprojSource = option.mmprojURL, let mmprojPath = mmprojURL(for: option)?.path,
            !FileManager.default.fileExists(atPath: mmprojPath) {
-            states[option.id] = .downloading(0.85)
+            initial = 0.85
+            states[option.id] = .downloading(initial)
             startDownload(url: mmprojSource, option: option, isMmproj: true)
         } else {
-            states[option.id] = .downloading(0)
+            initial = 0
+            states[option.id] = .downloading(initial)
             startDownload(url: option.url, option: option, isMmproj: false)
         }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.activity.start(
+                modelName: option.name, category: option.category.title, progress: initial
+            )
+        }
+    }
+
+    /// The place of a model in the waiting line, starting at 1; nil when it is not queued.
+    func queuePosition(for option: LocalModelOption) -> Int? {
+        queue.position(of: option.id)
+    }
+
+    /// True when a model is waiting in the queue.
+    func isQueued(_ option: LocalModelOption) -> Bool {
+        queue.contains(option.id)
+    }
+
+    /// Starts the next queued model once nothing is downloading, so queued models
+    /// run one after another, in the background too.
+    private func startNextQueued() {
+        guard activeOptionID == nil else { return }
+        while let id = queue.next() {
+            persistQueue()
+            guard let next = LocalModelCatalog.option(id: id) else { continue }
+            if state(for: next) == .ready { continue }
+            start(next)
+            return
+        }
+    }
+
+    private func persistQueue() {
+        UserDefaults.standard.set(queue.ids, forKey: ModelDownloadQueue.storageKey)
     }
 
     private func startDownload(url: URL, option: LocalModelOption, isMmproj: Bool) {
@@ -153,14 +235,51 @@ final class LocalModelStore: NSObject, ObservableObject {
     }
 
     func cancel(_ option: LocalModelOption) {
+        // A queued model is taken off the waiting line before it starts.
+        if queue.contains(option.id) {
+            queue.remove(option.id)
+            persistQueue()
+            return
+        }
+        guard activeOptionID == option.id else { return }
+        let progress = currentProgress(option.id)
         cancelActiveTask()
         clearActive()
         states[option.id] = .missing
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.activity.end(
+                .cancelled, label: "Download cancelled", progress: progress,
+                modelName: option.name, category: option.category.title
+            )
+            self.startNextQueued()
+        }
+    }
+
+    /// Cancels the download in progress, from the Cancel button in the Dynamic Island
+    /// or from the Models tab, and starts the next queued model.
+    func cancelActiveDownload() async {
+        guard let id = activeOptionID, let option = LocalModelCatalog.option(id: id) else { return }
+        let progress = currentProgress(id)
+        cancelActiveTask()
+        clearActive()
+        states[id] = .missing
+        await activity.end(
+            .cancelled, label: "Download cancelled", progress: progress,
+            modelName: option.name, category: option.category.title
+        )
+        startNextQueued()
     }
 
     func delete(_ option: LocalModelOption) {
-        cancelActiveTask()
-        clearActive()
+        queue.remove(option.id)
+        persistQueue()
+        let wasActive = activeOptionID == option.id
+        let activeProgress = currentProgress(option.id)
+        if wasActive {
+            cancelActiveTask()
+            clearActive()
+        }
         let main = url(for: option)
         if let mmproj = mmprojURL(for: option) {
             LocalLLM.shared.unloadIfLoaded(path: mmproj.path)
@@ -169,6 +288,86 @@ final class LocalModelStore: NSObject, ObservableObject {
         LocalLLM.shared.unloadIfLoaded(path: main.path)
         try? FileManager.default.removeItem(at: main)
         states[option.id] = .missing
+        guard wasActive else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.activity.end(
+                .cancelled, label: "Download cancelled", progress: activeProgress,
+                modelName: option.name, category: option.category.title
+            )
+            self.startNextQueued()
+        }
+    }
+
+    /// The space the downloaded model files use on this iPhone.
+    var storageBytes: Int64 {
+        Self.storageBytes(in: LocalActionModel.modelsDirectory)
+    }
+
+    /// True when at least one model file is downloaded.
+    var hasDownloadedModels: Bool {
+        storageBytes > 0
+    }
+
+    /// Removes every downloaded model at once, cancelling any download in progress,
+    /// and keeps the selected model choices. Returns the size that was removed.
+    @discardableResult
+    func deleteAll() -> Int64 {
+        let activeID = activeOptionID
+        let activeProgress = activeID.map { currentProgress($0) } ?? 0
+        cancelActiveTask()
+        clearActive()
+        let removed = Self.removeAllModelFiles(in: LocalActionModel.modelsDirectory)
+        for option in LocalModelCatalog.options {
+            states[option.id] = .missing
+        }
+        guard let activeID, let active = LocalModelCatalog.option(id: activeID) else { return removed }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.activity.end(
+                .cancelled, label: "Download cancelled", progress: activeProgress,
+                modelName: active.name, category: active.category.title
+            )
+            self.startNextQueued()
+        }
+        return removed
+    }
+
+    /// The total size of the model files in a folder.
+    nonisolated static func storageBytes(in directory: URL) -> Int64 {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for file in files {
+            let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values?.isRegularFile == true else { continue }
+            total += Int64(values?.fileSize ?? 0)
+        }
+        return total
+    }
+
+    /// Removes every model file in a folder, dropping any loaded model first.
+    /// Returns the size that was removed.
+    @discardableResult
+    nonisolated static func removeAllModelFiles(in directory: URL) -> Int64 {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]
+        ) else { return 0 }
+        var removed: Int64 = 0
+        for file in files {
+            let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values?.isRegularFile == true else { continue }
+            removed += Int64(values?.fileSize ?? 0)
+            LocalLLM.shared.unloadIfLoaded(path: file.path)
+            try? FileManager.default.removeItem(at: file)
+        }
+        return removed
+    }
+
+    private func currentProgress(_ id: String) -> Double {
+        if case .downloading(let progress) = states[id] ?? .missing { return progress }
+        return 0
     }
 
     private func cancelActiveTask() {
@@ -199,8 +398,19 @@ final class LocalModelStore: NSObject, ObservableObject {
     }
 
     fileprivate func finishFailed(_ id: String, message: String) {
+        let progress = currentProgress(id)
         clearActive()
         states[id] = .failed(message)
+        guard let option = LocalModelCatalog.option(id: id) else { return }
+        ModelDownloadNotifier.shared.downloadFailed(modelName: option.name, reason: message)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.activity.end(
+                .failed, label: "Download failed", progress: progress,
+                modelName: option.name, category: option.category.title
+            )
+            self.startNextQueued()
+        }
     }
 }
 
@@ -227,7 +437,13 @@ extension LocalModelStore: URLSessionDownloadDelegate {
                 progress = fraction
             }
             if case .downloading = self.states[id] ?? .missing {
-                self.states[id] = .downloading(min(1, max(0, progress)))
+                let clamped = min(1, max(0, progress))
+                self.states[id] = .downloading(clamped)
+                if let option = LocalModelCatalog.option(id: id) {
+                    self.activity.update(
+                        progress: clamped, modelName: option.name, category: option.category.title
+                    )
+                }
             }
         }
     }
@@ -273,10 +489,19 @@ extension LocalModelStore: URLSessionDownloadDelegate {
                     // The main file is in place; fetch the vision projector next.
                     self.activeHasMmproj = true
                     self.states[id] = .downloading(0.85)
+                    self.activity.update(
+                        progress: 0.85, modelName: option.name, category: option.category.title
+                    )
                     self.startDownload(url: mmprojSource, option: option, isMmproj: true)
                 } else {
                     self.clearActive()
                     self.states[id] = .ready
+                    ModelDownloadNotifier.shared.downloadFinished(modelName: option.name)
+                    await self.activity.end(
+                        .done, label: "Ready", progress: 1,
+                        modelName: option.name, category: option.category.title
+                    )
+                    self.startNextQueued()
                 }
             }
         } catch {
@@ -293,8 +518,15 @@ extension LocalModelStore: URLSessionDownloadDelegate {
         Task { @MainActor in
             guard self.activeOptionID == id else { return }
             if cancelled {
+                let progress = self.currentProgress(id)
                 self.clearActive()
                 self.states[id] = .missing
+                if let option = LocalModelCatalog.option(id: id) {
+                    await self.activity.end(
+                        .cancelled, label: "Download cancelled", progress: progress,
+                        modelName: option.name, category: option.category.title
+                    )
+                }
             } else {
                 self.finishFailed(id, message: "Download failed: \(error.localizedDescription)")
             }

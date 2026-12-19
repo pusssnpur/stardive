@@ -198,6 +198,11 @@ struct GitHubRepoView: View {
     @State private var filesError = ""
     @State private var showingNewIssue = false
     @State private var selectedFile: GitHubContentItem?
+    @State private var selectedIssue: GitHubIssue?
+    @State private var workflowRun: GitHubWorkflowRun?
+    @State private var isLoadingRun = false
+    @State private var hasLoadedRun = false
+    @State private var runError = ""
 
     private var sortedEntries: [GitHubContentItem] {
         entries.sorted { first, second in
@@ -238,6 +243,59 @@ struct GitHubRepoView: View {
                     .font(.subheadline)
                 }
                 .padding(.vertical, 4)
+            }
+
+            Section {
+                if !hasLoadedRun || (isLoadingRun && workflowRun == nil) {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading workflow status…").foregroundStyle(.secondary)
+                    }
+                } else if let run = workflowRun {
+                    Link(destination: run.htmlURL) {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: run.state.symbol)
+                                .foregroundStyle(runStateColor(run.state))
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(run.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                HStack(spacing: 6) {
+                                    Text(run.state.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(runStateColor(run.state))
+                                    if let ranAt = run.ranAt {
+                                        Text("· Ran \(timeText(ranAt))")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("github-workflow-status")
+                } else if !runError.isEmpty {
+                    Text(runError)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("No workflow runs on \(repo.defaultBranch).")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Label("Status", systemImage: "bolt.circle")
+            } footer: {
+                Text("The latest GitHub Actions workflow run on \(repo.defaultBranch). Tap it to open the run on github.com.")
             }
 
             if !error.isEmpty {
@@ -368,9 +426,13 @@ struct GitHubRepoView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(issues) { issue in
-                        Link(destination: issue.htmlURL) {
+                        Button {
+                            selectedIssue = issue
+                        } label: {
                             issueRow(issue)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("github-issue-\(issue.number)")
                     }
                 }
             } header: {
@@ -392,10 +454,12 @@ struct GitHubRepoView: View {
         .task(id: repo.id) {
             await load()
             await loadFiles(at: "")
+            await loadRun()
         }
         .refreshable {
             await load()
             await loadFiles(at: currentPath)
+            await loadRun()
         }
         .sheet(isPresented: $showingNewIssue) {
             GitHubNewIssueView(repo: repo, token: token) { issue in
@@ -404,6 +468,9 @@ struct GitHubRepoView: View {
         }
         .sheet(item: $selectedFile) { item in
             GitHubFileView(repo: repo, path: item.path, token: token)
+        }
+        .sheet(item: $selectedIssue) { issue in
+            GitHubIssueView(repo: repo, issue: issue, token: token)
         }
     }
 
@@ -450,7 +517,7 @@ struct GitHubRepoView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Image(systemName: "arrow.up.right")
+            Image(systemName: "chevron.right")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
@@ -474,6 +541,37 @@ struct GitHubRepoView: View {
             }
         }
         isLoading = false
+    }
+
+    @MainActor private func loadRun() async {
+        guard !isLoadingRun else { return }
+        isLoadingRun = true
+        runError = ""
+        do {
+            workflowRun = try await GitHubClient(token: token).latestWorkflowRun(
+                owner: repo.owner.login, repo: repo.name, branch: repo.defaultBranch
+            )
+        } catch {
+            if !Task.isCancelled {
+                runError = GitHubController.message(for: error)
+            }
+        }
+        isLoadingRun = false
+        hasLoadedRun = true
+    }
+
+    private func runStateColor(_ state: GitHubWorkflowRun.State) -> Color {
+        switch state {
+        case .queued: .orange
+        case .running: .cyan
+        case .passed: .green
+        case .failed: .red
+        }
+    }
+
+    private func timeText(_ date: Date) -> String {
+        if Date().timeIntervalSince(date) < 60 { return "just now" }
+        return date.formatted(.relative(presentation: .named))
     }
 }
 

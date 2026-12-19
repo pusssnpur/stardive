@@ -22,38 +22,55 @@ final class MicCapture {
         return (buffers, latestLevel)
     }
 
-    func start(_ output: Output = .meterOnly) throws {
+    func start(_ output: Output = .meterOnly, echoCancellation: Bool = false) throws {
         guard engine == nil else { return }
         let session = AVAudioSession.sharedInstance()
-        // Mixing keeps other apps' audio playing while we listen.
-        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
+        // Mixing keeps other apps' audio playing while we listen. Talk mode turns on voice
+        // processing instead, so the microphone cancels the assistant's own voice while it speaks.
+        let mode: AVAudioSession.Mode = echoCancellation ? .voiceChat : .default
+        let options: AVAudioSession.CategoryOptions = echoCancellation ? [.defaultToSpeaker] : [.mixWithOthers, .defaultToSpeaker]
+        try session.setCategory(.playAndRecord, mode: mode, options: options)
         try session.setActive(true)
 
+        if echoCancellation {
+            do {
+                try begin(output: output, voiceProcessing: true)
+                return
+            } catch {
+                // Voice processing is not available on this route; listen without it.
+            }
+        }
         do {
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0,
-                  format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else {
-                throw MicError.noInput
-            }
-            let tap = Tap(output: output, sampleRate: format.sampleRate)
-            let size: AVAudioFrameCount = if case .native = output { 1024 } else { 2048 }
-            input.installTap(onBus: 0, bufferSize: size, format: format) { [weak self] buffer, _ in
-                guard let self, let level = tap.receive(buffer) else { return }
-                self.lock.withLock {
-                    self.buffers += 1
-                    self.latestLevel = level
-                }
-            }
-            self.engine = engine
-            engine.prepare()
-            try engine.start()
+            try begin(output: output, voiceProcessing: false)
         } catch {
-            if engine != nil { stop() }
-            else { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
             throw error
         }
+    }
+
+    private func begin(output: Output, voiceProcessing: Bool) throws {
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        if voiceProcessing {
+            try input.setVoiceProcessingEnabled(true)
+        }
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0,
+              format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else {
+            throw MicError.noInput
+        }
+        let tap = Tap(output: output, sampleRate: format.sampleRate)
+        let size: AVAudioFrameCount = if case .native = output { 1024 } else { 2048 }
+        input.installTap(onBus: 0, bufferSize: size, format: format) { [weak self] buffer, _ in
+            guard let self, let level = tap.receive(buffer) else { return }
+            self.lock.withLock {
+                self.buffers += 1
+                self.latestLevel = level
+            }
+        }
+        engine.prepare()
+        try engine.start()
+        self.engine = engine
     }
 
     func stop() {
