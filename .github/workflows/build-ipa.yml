@@ -68,6 +68,11 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
+      - name: Show compile errors
+        if: failure()
+        run: |
+          grep -n "error:" build.log | tail -40 || true
+
       - name: Publish the unsigned IPA to Releases
         if: >-
           github.ref == 'refs/heads/main' &&
