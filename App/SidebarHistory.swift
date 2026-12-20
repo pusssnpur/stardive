@@ -23,7 +23,7 @@ struct SidebarOverlay<Content: View, Sidebar: View>: View {
                     .transition(.move(edge: .leading))
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: isOpen)
+        .animation(.snappy(duration: 0.3), value: isOpen)
     }
 }
 
@@ -35,9 +35,12 @@ struct HistorySidebar: View {
     let newTitle: String
     let onNew: () -> Void
     let onSelect: (Conversation) -> Void
+    let onRename: (Conversation, String) -> Void
     let onDelete: (Conversation) -> Void
     @State private var query = ""
     @State private var exportShare: ExportShare?
+    @State private var renaming: Conversation?
+    @State private var newTitle = ""
 
     private var matches: [ConversationMatch] {
         ConversationSearch.matches(store.conversations, query: query)
@@ -111,6 +114,34 @@ struct HistorySidebar: View {
         .sheet(item: $exportShare) { share in
             ShareSheet(items: [share.url])
         }
+        .alert(
+            "Rename",
+            isPresented: Binding(
+                get: { renaming != nil },
+                set: { if !$0 { renaming = nil } }
+            ),
+            presenting: renaming
+        ) { conversation in
+            TextField("Title", text: $newTitle)
+                .accessibilityIdentifier("rename-title")
+            Button("Save") { rename(conversation) }
+                .accessibilityIdentifier("rename-save")
+            Button("Cancel", role: .cancel) { renaming = nil }
+        } message: { _ in
+            Text("The new title is saved on this iPhone and shown in history, pinned lists, search and exports. Its messages stay the same.")
+        }
+    }
+
+    private func startRename(_ conversation: Conversation) {
+        newTitle = conversation.title
+        renaming = conversation
+    }
+
+    private func rename(_ conversation: Conversation) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onRename(conversation, trimmed)
+        renaming = nil
     }
 
     private func row(_ match: ConversationMatch) -> some View {
@@ -139,6 +170,18 @@ struct HistorySidebar: View {
             .foregroundStyle(.primary)
             pinButton(conversation)
             exportMenu(conversation)
+            Button {
+                startRename(conversation)
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Rename \(conversation.title)")
+            .accessibilityIdentifier("rename-\(conversation.id.uuidString)")
             Button(role: .destructive) {
                 onDelete(conversation)
             } label: {
@@ -156,6 +199,11 @@ struct HistorySidebar: View {
         )
         .padding(.horizontal, 8)
         .contextMenu {
+            Button {
+                startRename(conversation)
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
             Button {
                 togglePin(conversation)
             } label: {

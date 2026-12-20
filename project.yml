@@ -57,6 +57,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: Stardive listens for your spoken instructions while a session is running.
+        NSFaceIDUsageDescription: Stardive uses Face ID to unlock the app when its lock is on.
         NSSpeechRecognitionUsageDescription: Stardive turns your speech into instructions on this iPhone.
         NSSupportsLiveActivities: true
         CFBundleURLTypes:

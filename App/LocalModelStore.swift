@@ -17,6 +17,8 @@ final class LocalModelStore: NSObject, ObservableObject {
     static let shared = LocalModelStore()
 
     @Published private(set) var states: [String: State] = [:]
+    /// The download speed and time left of each model that is downloading.
+    @Published private(set) var speeds: [String: DownloadSpeed] = [:]
     @Published private(set) var queue = ModelDownloadQueue()
     @Published var selectedVisionID: String {
         didSet { UserDefaults.standard.set(selectedVisionID, forKey: ModelCategory.vision.storageKey) }
@@ -40,6 +42,7 @@ final class LocalModelStore: NSObject, ObservableObject {
     private var activeOptionID: String?
     private var activeIsMmproj = false
     private var activeHasMmproj = false
+    private var speedometers: [String: DownloadSpeedometer] = [:]
     private let activity = DownloadActivityController()
 
     var isDownloading: Bool { activeOptionID != nil }
@@ -85,6 +88,7 @@ final class LocalModelStore: NSObject, ObservableObject {
         activeOptionID = id
         activeIsMmproj = isMmproj
         activeHasMmproj = option.mmprojURL != nil
+        clearSpeed(id)
         states[id] = .downloading(0)
         session.getAllTasks { tasks in
             let alive = !tasks.isEmpty
@@ -226,6 +230,8 @@ final class LocalModelStore: NSObject, ObservableObject {
 
     private func startDownload(url: URL, option: LocalModelOption, isMmproj: Bool) {
         activeIsMmproj = isMmproj
+        // A new download or the next part measures its speed from the start.
+        clearSpeed(option.id)
         UserDefaults.standard.set(option.id, forKey: Self.activeIDKey)
         UserDefaults.standard.set(isMmproj, forKey: Self.activePartKey)
         let download = session.downloadTask(with: url)
@@ -245,6 +251,7 @@ final class LocalModelStore: NSObject, ObservableObject {
         let progress = currentProgress(option.id)
         cancelActiveTask()
         clearActive()
+        clearSpeed(option.id)
         states[option.id] = .missing
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -263,6 +270,7 @@ final class LocalModelStore: NSObject, ObservableObject {
         let progress = currentProgress(id)
         cancelActiveTask()
         clearActive()
+        clearSpeed(id)
         states[id] = .missing
         await activity.end(
             .cancelled, label: "Download cancelled", progress: progress,
@@ -287,6 +295,7 @@ final class LocalModelStore: NSObject, ObservableObject {
         }
         LocalLLM.shared.unloadIfLoaded(path: main.path)
         try? FileManager.default.removeItem(at: main)
+        clearSpeed(option.id)
         states[option.id] = .missing
         guard wasActive else { return }
         Task { @MainActor [weak self] in
@@ -317,6 +326,8 @@ final class LocalModelStore: NSObject, ObservableObject {
         let activeProgress = activeID.map { currentProgress($0) } ?? 0
         cancelActiveTask()
         clearActive()
+        speedometers.removeAll()
+        speeds.removeAll()
         let removed = Self.removeAllModelFiles(in: LocalActionModel.modelsDirectory)
         for option in LocalModelCatalog.options {
             states[option.id] = .missing
@@ -370,6 +381,23 @@ final class LocalModelStore: NSObject, ObservableObject {
         return 0
     }
 
+    /// The download speed and time left for a model that is downloading.
+    func speed(for option: LocalModelOption) -> DownloadSpeed? {
+        speeds[option.id]
+    }
+
+    private func recordSpeed(_ id: String, written: Int64, expected: Int64, at now: Date) {
+        var meter = speedometers[id] ?? DownloadSpeedometer()
+        speeds[id] = meter.update(written: written, expected: expected, at: now)
+        speedometers[id] = meter
+    }
+
+    /// Clears the speed and time left once the download finishes, fails or stops.
+    private func clearSpeed(_ id: String) {
+        speedometers[id] = nil
+        speeds[id] = nil
+    }
+
     private func cancelActiveTask() {
         if let activeTask {
             activeTask.cancel()
@@ -400,6 +428,7 @@ final class LocalModelStore: NSObject, ObservableObject {
     fileprivate func finishFailed(_ id: String, message: String) {
         let progress = currentProgress(id)
         clearActive()
+        clearSpeed(id)
         states[id] = .failed(message)
         guard let option = LocalModelCatalog.option(id: id) else { return }
         ModelDownloadNotifier.shared.downloadFailed(modelName: option.name, reason: message)
@@ -428,6 +457,7 @@ extension LocalModelStore: URLSessionDownloadDelegate {
         guard totalBytesExpectedToWrite > 0, let parsed = Self.parse(downloadTask.taskDescription) else { return }
         let fraction = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
         let id = parsed.id
+        let now = Date()
         Task { @MainActor in
             guard self.activeOptionID == id else { return }
             let progress: Double
@@ -439,6 +469,9 @@ extension LocalModelStore: URLSessionDownloadDelegate {
             if case .downloading = self.states[id] ?? .missing {
                 let clamped = min(1, max(0, progress))
                 self.states[id] = .downloading(clamped)
+                self.recordSpeed(
+                    id, written: totalBytesWritten, expected: totalBytesExpectedToWrite, at: now
+                )
                 if let option = LocalModelCatalog.option(id: id) {
                     self.activity.update(
                         progress: clamped, modelName: option.name, category: option.category.title
@@ -495,6 +528,7 @@ extension LocalModelStore: URLSessionDownloadDelegate {
                     self.startDownload(url: mmprojSource, option: option, isMmproj: true)
                 } else {
                     self.clearActive()
+                    self.clearSpeed(id)
                     self.states[id] = .ready
                     ModelDownloadNotifier.shared.downloadFinished(modelName: option.name)
                     await self.activity.end(
@@ -520,6 +554,7 @@ extension LocalModelStore: URLSessionDownloadDelegate {
             if cancelled {
                 let progress = self.currentProgress(id)
                 self.clearActive()
+                self.clearSpeed(id)
                 self.states[id] = .missing
                 if let option = LocalModelCatalog.option(id: id) {
                     await self.activity.end(

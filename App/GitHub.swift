@@ -380,6 +380,22 @@ struct GitHubClient: Sendable {
         )
     }
 
+    static func notificationsRequest(token: String) -> URLRequest {
+        let url = apiURL(["notifications"], query: [
+            URLQueryItem(name: "all", value: "false"),
+            URLQueryItem(name: "per_page", value: "50"),
+        ])
+        return request(url: url, token: token)
+    }
+
+    static func markNotificationReadRequest(token: String, id: String) -> URLRequest {
+        request(url: apiURL(["notifications", "threads", id]), token: token, method: "PATCH")
+    }
+
+    static func markAllNotificationsReadRequest(token: String) -> URLRequest {
+        request(url: apiURL(["notifications"]), token: token, method: "PUT")
+    }
+
     static func workflowRunsRequest(token: String, owner: String, repo: String, branch: String) -> URLRequest {
         GitHubActionsAPI.request(token: token, owner: owner, repo: repo, branch: branch)
     }
@@ -624,6 +640,25 @@ struct GitHubClient: Sendable {
         return comment
     }
 
+    /// The account's unread notifications, newest first.
+    func notifications() async throws -> [GitHubNotification] {
+        let data = try await send(Self.notificationsRequest(token: token))
+        guard let list = try? GitHubNotification.list(from: data) else {
+            throw GitHubError.invalidResponse
+        }
+        return list
+    }
+
+    /// Marks one notification read on GitHub.
+    func markNotificationRead(id: String) async throws {
+        _ = try await send(Self.markNotificationReadRequest(token: token, id: id))
+    }
+
+    /// Marks every notification read on GitHub.
+    func markAllNotificationsRead() async throws {
+        _ = try await send(Self.markAllNotificationsReadRequest(token: token))
+    }
+
     /// The latest GitHub Actions workflow run on a branch. Nil when the repository
     /// has no runs, or the token cannot read Actions.
     func latestWorkflowRun(owner: String, repo: String, branch: String) async throws -> GitHubWorkflowRun? {
@@ -852,6 +887,7 @@ final class GitHubController: ObservableObject {
         error = ""
         query = ""
         GitHubWidgetStore.clear()
+        GitHubNotificationsWidgetStore.clear()
         WidgetCenter.shared.reloadAllTimelines()
     }
 

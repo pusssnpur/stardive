@@ -10,6 +10,7 @@ struct StardiveWidgetsBundle: WidgetBundle {
         StardiveDownloadLiveActivity()
         TalkModeWidget()
         GitHubActionsWidget()
+        GitHubNotificationsWidget()
     }
 }
 

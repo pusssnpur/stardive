@@ -45,6 +45,7 @@ struct GitHubSignInSection: View {
 /// The GitHub integration: your repositories, their READMEs and open issues.
 struct GitHubView: View {
     @StateObject private var model = GitHubController()
+    @State private var showingNotifications = false
 
     var body: some View {
         Group {
@@ -101,6 +102,25 @@ struct GitHubView: View {
             }
 
             Section {
+                Button {
+                    showingNotifications = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Label("Notifications", systemImage: "bell.badge")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .accessibilityIdentifier("github-notifications")
+            } header: {
+                Text("Inbox")
+            } footer: {
+                Text("Unread issues, pull requests and mentions. Tap one to mark it read and open it on github.com.")
+            }
+
+            Section {
                 if model.isLoading && model.repos.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -144,6 +164,9 @@ struct GitHubView: View {
         }
         .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search repositories")
         .refreshable { model.refresh() }
+        .sheet(isPresented: $showingNotifications) {
+            GitHubNotificationsView(token: model.token ?? "")
+        }
     }
 
     private func repoRow(_ repo: GitHubRepo) -> some View {
@@ -199,6 +222,7 @@ struct GitHubRepoView: View {
     @State private var showingNewIssue = false
     @State private var selectedFile: GitHubContentItem?
     @State private var selectedIssue: GitHubIssue?
+    @State private var showsRawReadme = false
     @State private var workflowRun: GitHubWorkflowRun?
     @State private var isLoadingRun = false
     @State private var hasLoadedRun = false
@@ -396,21 +420,39 @@ struct GitHubRepoView: View {
                 Text("Files and folders on \(repo.defaultBranch). Open a text file to preview it or send it to Chat or Code.")
             }
 
-            Section("README") {
+            Section {
                 if isLoading && readme == nil {
                     HStack(spacing: 10) {
                         ProgressView()
                         Text("Loading README…").foregroundStyle(.secondary)
                     }
                 } else if let readme, !readme.isEmpty {
-                    Text(readme)
-                        .font(.system(.footnote, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if showsRawReadme {
+                        Text(readme)
+                            .font(.system(.footnote, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        MarkdownView(text: readme)
+                    }
                 } else {
                     Text("No README in this repository.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                }
+            } header: {
+                HStack {
+                    Label("README", systemImage: "doc.richtext")
+                    Spacer()
+                    if readme?.isEmpty == false {
+                        Button(showsRawReadme ? "Preview" : "Plain Text") {
+                            showsRawReadme.toggle()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .textCase(nil)
+                        .animation(.snappy(duration: 0.25), value: showsRawReadme)
+                        .accessibilityIdentifier("github-readme-toggle")
+                    }
                 }
             }
 

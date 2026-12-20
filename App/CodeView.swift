@@ -107,6 +107,9 @@ final class CodeController: ObservableObject {
     @Published var isSearchingWeb = false
     @Published var isCompacting = false
     @Published var error = ""
+    /// True while the open build is incognito, so its messages stay only in memory
+    /// and are never written to history.
+    @Published private(set) var isIncognito = false
     @Published var showingArtifacts = false
     @Published var openArtifact: Artifact?
     @Published var mode: CodeMode {
@@ -120,10 +123,11 @@ final class CodeController: ObservableObject {
     @Published var showingModelPreview = false
     @Published var renderingModel = false
 
-    let store = ConversationStore.code
+    let store: ConversationStore
     private var task: Task<Void, Never>?
 
-    init() {
+    init(store: ConversationStore = .code) {
+        self.store = store
         mode = CodeMode(rawValue: UserDefaults.standard.string(forKey: "codeMode") ?? "") ?? .code
         webSearch = UserDefaults.standard.bool(forKey: "codeWebSearch")
     }
@@ -137,6 +141,17 @@ final class CodeController: ObservableObject {
         error = ""
         modelPreview = nil
         showingModelPreview = false
+        isIncognito = false
+    }
+
+    /// Starts a build whose messages are kept only while it is open.
+    func newIncognitoConversation() {
+        stop()
+        current = Conversation(title: "New Build")
+        error = ""
+        modelPreview = nil
+        showingModelPreview = false
+        isIncognito = true
     }
 
     func open(_ conversation: Conversation) {
@@ -145,6 +160,7 @@ final class CodeController: ObservableObject {
         error = ""
         modelPreview = nil
         showingModelPreview = false
+        isIncognito = false
     }
 
     func delete(_ conversation: Conversation) {
@@ -152,7 +168,24 @@ final class CodeController: ObservableObject {
         if conversation.id == current.id {
             stop()
             current = Conversation(title: "New Build")
+            isIncognito = false
         }
+    }
+
+    /// Renames a conversation in history without changing its messages.
+    func rename(_ conversation: Conversation, to title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        store.rename(conversation.id, to: trimmed)
+        if conversation.id == current.id {
+            current.title = trimmed
+        }
+    }
+
+    /// Saves the open build to history, unless it is incognito.
+    func save() {
+        guard !isIncognito else { return }
+        store.save(current)
     }
 
     /// Checks the code model is downloaded, and says what is missing.
@@ -175,7 +208,7 @@ final class CodeController: ObservableObject {
         let message = ChatMessage(role: .user, text: trimmed)
         current.messages.append(message)
         current.updatedAt = Date()
-        store.save(current)
+        save()
         return generateReply(to: message)
     }
 
@@ -189,7 +222,7 @@ final class CodeController: ObservableObject {
         // Keep the request; drop the old answer and anything after it.
         ConversationEdit.dropOldAnswer(in: &current)
         current.updatedAt = Date()
-        store.save(current)
+        save()
         return generateReply(to: message)
     }
 
@@ -212,7 +245,7 @@ final class CodeController: ObservableObject {
             current.title = String(trimmed.prefix(42))
         }
         current.updatedAt = Date()
-        store.save(current)
+        save()
         return generateReply(to: message)
     }
 
@@ -225,7 +258,7 @@ final class CodeController: ObservableObject {
         let is3D = mode == .model3d
         let assistant = ChatMessage(role: .assistant, text: "")
         current.messages.append(assistant)
-        store.save(current)
+        save()
 
         let modelPath = LocalModelStore.shared.url(for: model).path
         let maxTokens = is3D ? 1400 : 1800
@@ -267,7 +300,7 @@ final class CodeController: ObservableObject {
                         return
                     }
                     self.current = compacted
-                    self.store.save(compacted)
+                    self.save()
                 } catch {
                     if Task.isCancelled || error is CancellationError {
                         self.isCompacting = false
@@ -368,7 +401,7 @@ final class CodeController: ObservableObject {
             current.messages.remove(at: index)
         }
         current.updatedAt = Date()
-        store.save(current)
+        save()
         isGenerating = false
         isSearchingWeb = false
         isCompacting = false
@@ -411,7 +444,7 @@ final class CodeController: ObservableObject {
                 current.messages.removeLast()
             }
             current.updatedAt = Date()
-            store.save(current)
+            save()
         }
         isGenerating = false
     }
@@ -473,7 +506,11 @@ struct CodeView: View {
         SidebarOverlay(isOpen: $showingHistory) {
             VStack(spacing: 0) {
                 header
-                modelBar
+                if controller.isIncognito {
+                    IncognitoBadge()
+                        .padding(.bottom, 8)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
@@ -482,10 +519,11 @@ struct CodeView: View {
                             }
                             ForEach(controller.current.messages) { message in
                                 messageView(message)
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                             if controller.isSearchingWeb || controller.isCompacting {
                                 WorkStatusRow(
-                                    icon: controller.isSearchingWeb ? "globe" : "rectangle.compress.vertical",
+                                    icon: controller.isSearchingWeb ? "magnifyingglass" : "rectangle.compress.vertical",
                                     text: controller.isSearchingWeb ? "Looking it up on the web…" : "Compacting context…"
                                 )
                                 .id("work-status")
@@ -494,16 +532,17 @@ struct CodeView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                         .padding(.bottom, 12)
+                        .animation(.snappy(duration: 0.28), value: controller.current.messages.count)
                     }
                     .onChange(of: controller.current.messages.last?.text) { _, _ in
                         guard let last = controller.current.messages.last else { return }
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        withAnimation(.snappy(duration: 0.28)) { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                     .onChange(of: controller.isCompacting) { _, compacting in
-                        if compacting { withAnimation { proxy.scrollTo("work-status", anchor: .bottom) } }
+                        if compacting { withAnimation(.snappy) { proxy.scrollTo("work-status", anchor: .bottom) } }
                     }
                     .onChange(of: controller.isSearchingWeb) { _, searching in
-                        if searching { withAnimation { proxy.scrollTo("work-status", anchor: .bottom) } }
+                        if searching { withAnimation(.snappy) { proxy.scrollTo("work-status", anchor: .bottom) } }
                     }
                 }
                 if !controller.error.isEmpty {
@@ -512,10 +551,14 @@ struct CodeView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 inputBar
             }
             .background(Color.black.ignoresSafeArea())
+            .animation(.snappy(duration: 0.28), value: controller.error)
+            .animation(.snappy(duration: 0.28), value: controller.isGenerating)
+            .animation(.snappy(duration: 0.25), value: controller.isIncognito)
             .background(
                 ScultaWebHost()
                     .frame(width: 1, height: 1)
@@ -572,6 +615,7 @@ struct CodeView: View {
                     controller.open($0)
                     showingHistory = false
                 },
+                onRename: { controller.rename($0, to: $1) },
                 onDelete: { controller.delete($0) }
             )
         }
@@ -590,9 +634,13 @@ struct CodeView: View {
                 browser = BrowserRequest()
             }
             .accessibilityIdentifier("code-browser")
-            CircleIconButton(title: "New build", systemImage: "square.and.pencil") {
-                controller.newConversation()
-            }
+            NewConversationMenu(
+                title: "New build",
+                newTitle: "New Build",
+                incognitoTitle: "Incognito Build",
+                onNew: { controller.newConversation() },
+                onIncognito: { controller.newIncognitoConversation() }
+            )
             .accessibilityIdentifier("code-new")
         }
     }
@@ -601,35 +649,6 @@ struct CodeView: View {
         guard let request = inbox.codeRequest else { return }
         draft = request.text
         inbox.codeRequest = nil
-    }
-
-    private var modelBar: some View {
-        HStack(spacing: 8) {
-            Button { showingModels = true } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "cpu")
-                        .font(.caption)
-                        .foregroundStyle(controller.isReady ? .green : .orange)
-                    Text(controller.model.name)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.white.opacity(0.06), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("code-model")
-            Text(controller.isReady ? "Local" : "Not downloaded")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 2)
     }
 
     private var emptyState: some View {
@@ -741,40 +760,38 @@ struct CodeView: View {
                 .padding(.top, 2)
                 .disabled(controller.isGenerating)
                 .accessibilityIdentifier("code-input")
-            HStack(spacing: 8) {
+            HStack(spacing: 5) {
                 CircleIconButton(
                     title: "Look it up on the web",
-                    systemImage: "globe",
-                    active: controller.webSearch
+                    systemImage: "magnifyingglass",
+                    active: controller.webSearch,
+                    size: 36
                 ) {
                     controller.webSearch.toggle()
                 }
                 .accessibilityIdentifier("code-web-search")
+                ModelSwitchButton(systemImage: "cpu", ready: controller.isReady) {
+                    showingModels = true
+                }
+                .accessibilityIdentifier("code-model")
                 codeModeMenu
-                CircleIconButton(title: "Saved prompts", systemImage: "bookmark") {
+                CircleIconButton(title: "Saved prompts", systemImage: "bookmark", size: 36) {
                     showingPrompts = true
                 }
                 .accessibilityIdentifier("code-prompts")
-                Button {
+                CircleIconButton(title: "Artifacts", systemImage: "square.on.square", size: 36) {
                     controller.showingArtifacts = true
-                } label: {
-                    Image(systemName: "square.on.square")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 40, height: 40)
-                        .foregroundStyle(.white)
-                        .background(.white.opacity(0.09), in: Circle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Artifacts")
                 .accessibilityIdentifier("code-artifacts")
                 Spacer(minLength: 0)
                 if controller.isGenerating {
-                    CircleIconButton(title: "Stop", systemImage: "stop.fill") {
+                    CircleIconButton(title: "Stop", systemImage: "stop.fill", size: 36) {
                         controller.stop()
                     }
                     .accessibilityIdentifier("code-stop")
+                    .transition(.scale.combined(with: .opacity))
                 } else {
-                    CircleIconButton(title: "Send", systemImage: "arrow.up", prominent: true) {
+                    CircleIconButton(title: "Send", systemImage: "arrow.up", prominent: true, size: 36) {
                         let text = draft
                         if controller.send(text) {
                             draft = ""
@@ -783,6 +800,7 @@ struct CodeView: View {
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
                     .accessibilityIdentifier("code-send")
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
         }
@@ -806,11 +824,9 @@ struct CodeView: View {
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(.white)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 10)
-            .background(.white.opacity(0.09), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .glassPill(height: 36)
         }
+        .buttonStyle(PressScaleButtonStyle())
         .accessibilityLabel("Code mode")
         .accessibilityIdentifier("code-mode")
     }

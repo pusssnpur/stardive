@@ -473,12 +473,13 @@ struct TalkModeView: View {
                     .font(.title3.weight(.semibold))
                 if talk.isLookingUp {
                     HStack(spacing: 8) {
-                        Image(systemName: "globe")
+                        Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
                         Text("Looking it up on the web…")
                             .font(.subheadline.italic())
                             .foregroundStyle(.secondary)
                     }
+                    .transition(.opacity)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("talk-lookup")
                 }

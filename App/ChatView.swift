@@ -76,6 +76,9 @@ final class ChatController: ObservableObject {
     @Published var isSearchingWeb = false
     @Published var isCompacting = false
     @Published var error = ""
+    /// True while the open conversation is incognito, so its messages stay only in
+    /// memory and are never written to history.
+    @Published private(set) var isIncognito = false
     /// When on, the browser looks the message up on the web before the model answers.
     @Published var webSearch: Bool {
         didSet { UserDefaults.standard.set(webSearch, forKey: "chatWebSearch") }
@@ -84,10 +87,11 @@ final class ChatController: ObservableObject {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "chatMode") }
     }
 
-    let store = ConversationStore.chat
+    let store: ConversationStore
     private var task: Task<Void, Never>?
 
-    init() {
+    init(store: ConversationStore = .chat) {
+        self.store = store
         mode = ChatMode(rawValue: UserDefaults.standard.string(forKey: "chatMode") ?? "") ?? .chat
         webSearch = UserDefaults.standard.bool(forKey: "chatWebSearch")
     }
@@ -100,12 +104,22 @@ final class ChatController: ObservableObject {
         stop()
         current = Conversation()
         error = ""
+        isIncognito = false
+    }
+
+    /// Starts a conversation whose messages are kept only while it is open.
+    func newIncognitoConversation() {
+        stop()
+        current = Conversation()
+        error = ""
+        isIncognito = true
     }
 
     func open(_ conversation: Conversation) {
         stop()
         current = conversation
         error = ""
+        isIncognito = false
     }
 
     func delete(_ conversation: Conversation) {
@@ -113,7 +127,24 @@ final class ChatController: ObservableObject {
         if conversation.id == current.id {
             stop()
             current = Conversation()
+            isIncognito = false
         }
+    }
+
+    /// Renames a conversation in history without changing its messages.
+    func rename(_ conversation: Conversation, to title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        store.rename(conversation.id, to: trimmed)
+        if conversation.id == current.id {
+            current.title = trimmed
+        }
+    }
+
+    /// Saves the open conversation to history, unless it is incognito.
+    func save() {
+        guard !isIncognito else { return }
+        store.save(current)
     }
 
     /// Checks the model the message needs is downloaded, and says what is missing.
@@ -148,7 +179,7 @@ final class ChatController: ObservableObject {
         let message = ChatMessage(role: .user, text: prompt, imageFile: imageFile)
         current.messages.append(message)
         current.updatedAt = Date()
-        store.save(current)
+        save()
         return generateReply(to: message, imageData: imageData)
     }
 
@@ -163,7 +194,7 @@ final class ChatController: ObservableObject {
         // Keep the question; drop the old answer and anything after it.
         ConversationEdit.dropOldAnswer(in: &current)
         current.updatedAt = Date()
-        store.save(current)
+        save()
         return generateReply(to: message, imageData: imageData)
     }
 
@@ -187,7 +218,7 @@ final class ChatController: ObservableObject {
             current.title = String(trimmed.prefix(42))
         }
         current.updatedAt = Date()
-        store.save(current)
+        save()
         return generateReply(to: message, imageData: imageData)
     }
 
@@ -266,7 +297,7 @@ final class ChatController: ObservableObject {
                         return
                     }
                     self.current = compacted
-                    self.store.save(compacted)
+                    self.save()
                 } catch {
                     if Task.isCancelled || error is CancellationError {
                         self.isCompacting = false
@@ -355,7 +386,7 @@ final class ChatController: ObservableObject {
             current.messages.remove(at: index)
         }
         current.updatedAt = Date()
-        store.save(current)
+        save()
         isGenerating = false
         isSearchingWeb = false
         isCompacting = false
@@ -373,7 +404,7 @@ final class ChatController: ObservableObject {
                 current.messages.removeLast()
             }
             current.updatedAt = Date()
-            store.save(current)
+            save()
         }
         isGenerating = false
     }
@@ -397,7 +428,11 @@ struct ChatView: View {
         SidebarOverlay(isOpen: $showingHistory) {
             VStack(spacing: 0) {
                 header
-                modelBar
+                if controller.isIncognito {
+                    IncognitoBadge()
+                        .padding(.bottom, 8)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
@@ -406,10 +441,11 @@ struct ChatView: View {
                             }
                             ForEach(controller.current.messages) { message in
                                 bubble(message)
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                             if controller.isSearchingWeb || controller.isCompacting {
                                 WorkStatusRow(
-                                    icon: controller.isSearchingWeb ? "globe" : "rectangle.compress.vertical",
+                                    icon: controller.isSearchingWeb ? "magnifyingglass" : "rectangle.compress.vertical",
                                     text: controller.isSearchingWeb ? "Looking it up on the web…" : "Compacting context…"
                                 )
                                 .id("work-status")
@@ -418,20 +454,21 @@ struct ChatView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                         .padding(.bottom, 8)
+                        .animation(.snappy(duration: 0.28), value: controller.current.messages.count)
                     }
                     .onChange(of: controller.current.messages.last?.text) { _, _ in
                         guard let last = controller.current.messages.last else { return }
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        withAnimation(.snappy(duration: 0.28)) { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                     .onChange(of: controller.current.id) { _, _ in
                         guard let last = controller.current.messages.last else { return }
                         proxy.scrollTo(last.id, anchor: .bottom)
                     }
                     .onChange(of: controller.isCompacting) { _, compacting in
-                        if compacting { withAnimation { proxy.scrollTo("work-status", anchor: .bottom) } }
+                        if compacting { withAnimation(.snappy) { proxy.scrollTo("work-status", anchor: .bottom) } }
                     }
                     .onChange(of: controller.isSearchingWeb) { _, searching in
-                        if searching { withAnimation { proxy.scrollTo("work-status", anchor: .bottom) } }
+                        if searching { withAnimation(.snappy) { proxy.scrollTo("work-status", anchor: .bottom) } }
                     }
                 }
                 if !controller.error.isEmpty {
@@ -440,6 +477,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let pendingImage, let image = UIImage(data: pendingImage) {
                     HStack {
@@ -466,6 +504,9 @@ struct ChatView: View {
             }
             .background(Color.black.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .animation(.snappy(duration: 0.28), value: controller.error)
+            .animation(.snappy(duration: 0.28), value: controller.isGenerating)
+            .animation(.snappy(duration: 0.25), value: controller.isIncognito)
             .sheet(isPresented: $showingModels) {
                 LocalModelPicker(category: .chat)
             }
@@ -505,6 +546,7 @@ struct ChatView: View {
                     controller.open($0)
                     showingHistory = false
                 },
+                onRename: { controller.rename($0, to: $1) },
                 onDelete: { controller.delete($0) }
             )
         }
@@ -523,40 +565,15 @@ struct ChatView: View {
                 browser = BrowserRequest()
             }
             .accessibilityIdentifier("chat-browser")
-            CircleIconButton(title: "New chat", systemImage: "square.and.pencil") {
-                controller.newConversation()
-            }
+            NewConversationMenu(
+                title: "New chat",
+                newTitle: "New Chat",
+                incognitoTitle: "Incognito Chat",
+                onNew: { controller.newConversation() },
+                onIncognito: { controller.newIncognitoConversation() }
+            )
             .accessibilityIdentifier("chat-new")
         }
-    }
-
-    private var modelBar: some View {
-        HStack(spacing: 8) {
-            Button { showingModels = true } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "cpu")
-                        .font(.caption)
-                        .foregroundStyle(controller.isReady ? .green : .orange)
-                    Text(controller.chatModel.name)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.white.opacity(0.06), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("chat-model")
-            Text(controller.isReady ? "Local" : "Not downloaded")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 2)
     }
 
     private func consumeContext() {
@@ -570,7 +587,7 @@ struct ChatView: View {
             Text("What can I help with?")
                 .font(.title2.weight(.semibold))
                 .padding(.top, 24)
-            Text("Chat, send photos, or turn on the globe to let the AI look things up on the web. Tap the top globe to open its own browser and read any page.")
+            Text("Chat, send photos, or turn on web search to let the AI look things up. Tap the top globe to open its own browser and read any page.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
@@ -671,45 +688,52 @@ struct ChatView: View {
                 .padding(.top, 2)
                 .disabled(controller.isGenerating)
                 .accessibilityIdentifier("chat-input")
-            HStack(spacing: 8) {
+            HStack(spacing: 5) {
                 PhotosPicker(selection: $pickerItem, matching: .images) {
                     Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 40, height: 40)
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 36, height: 36)
                         .foregroundStyle(.white)
                         .background(.white.opacity(0.09), in: Circle())
                 }
                 .accessibilityLabel("Attach photo")
                 CircleIconButton(
                     title: "Look it up on the web",
-                    systemImage: "globe",
-                    active: controller.webSearch
+                    systemImage: "magnifyingglass",
+                    active: controller.webSearch,
+                    size: 36
                 ) {
                     controller.webSearch.toggle()
                 }
                 .accessibilityIdentifier("chat-web-search")
+                ModelSwitchButton(systemImage: "cpu", ready: controller.isReady) {
+                    showingModels = true
+                }
+                .accessibilityIdentifier("chat-model")
                 modeMenu
-                CircleIconButton(title: "Saved prompts", systemImage: "bookmark") {
+                Spacer(minLength: 0)
+                CircleIconButton(title: "Saved prompts", systemImage: "bookmark", size: 36) {
                     showingPrompts = true
                 }
                 .accessibilityIdentifier("chat-prompts")
-                Spacer(minLength: 0)
-                CircleIconButton(title: "Talk mode", systemImage: "mic") {
+                CircleIconButton(title: "Talk mode", systemImage: "mic", size: 36) {
                     showingTalk = true
                 }
                 .accessibilityIdentifier("chat-talk")
                 if controller.isGenerating {
-                    CircleIconButton(title: "Stop", systemImage: "stop.fill") {
+                    CircleIconButton(title: "Stop", systemImage: "stop.fill", size: 36) {
                         controller.stop()
                     }
                     .accessibilityIdentifier("chat-stop")
+                    .transition(.scale.combined(with: .opacity))
                 } else {
-                    CircleIconButton(title: "Send", systemImage: "arrow.up", prominent: true) {
+                    CircleIconButton(title: "Send", systemImage: "arrow.up", prominent: true, size: 36) {
                         sendDraft()
                     }
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImage == nil)
                     .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImage == nil ? 0.5 : 1)
                     .accessibilityIdentifier("chat-send")
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
         }
@@ -733,11 +757,9 @@ struct ChatView: View {
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(.white)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 10)
-            .background(.white.opacity(0.09), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .glassPill(height: 36)
         }
+        .buttonStyle(PressScaleButtonStyle())
         .accessibilityLabel("Answer mode")
         .accessibilityIdentifier("chat-mode")
     }

@@ -38,16 +38,22 @@ struct LocalModelPicker: View {
                 }
                 .listRowBackground(Color.clear)
             }
-            .navigationTitle(category?.title ?? "Model Hub")
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color.black.ignoresSafeArea())
+            .tint(.cyan)
+            .navigationTitle(category?.title ?? "Models")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search models")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
                         .accessibilityIdentifier("local-model-done")
                 }
             }
         }
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder private func section(_ category: ModelCategory) -> some View {
@@ -95,15 +101,8 @@ struct LocalModelRow: View {
                     .frame(width: 22)
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(option.name)
-                            .font(.body.weight(.medium))
-                        if isSelected, store.state(for: option) == .ready {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.cyan)
-                        }
-                    }
+                    Text(option.name)
+                        .font(.body.weight(.medium))
                     Text(option.note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -120,6 +119,13 @@ struct LocalModelRow: View {
                                 .background(.cyan.opacity(0.15), in: Capsule())
                         }
                     }
+                }
+                Spacer(minLength: 0)
+                if isSelected, store.state(for: option) == .ready {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.cyan)
+                        .padding(.top, 2)
                 }
             }
             if let position = store.queuePosition(for: option) {
@@ -143,13 +149,21 @@ struct LocalModelRow: View {
                 case .downloading(let progress):
                     VStack(alignment: .leading, spacing: 4) {
                         ProgressView(value: progress)
-                        HStack {
+                        HStack(spacing: 6) {
                             Text("\(Int(progress * 100))%")
                                 .monospacedDigit()
+                            if let speed = store.speed(for: option) {
+                                Text(speed.summary)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .accessibilityIdentifier("local-ai-speed-\(option.id)")
+                            }
                             Spacer()
                             Button("Cancel", role: .cancel) { store.cancel(option) }
                         }
                         .font(.caption)
+                        .animation(.snappy(duration: 0.25), value: store.speed(for: option))
                     }
                 case .ready:
                     HStack {
@@ -201,7 +215,8 @@ struct LocalModelRow: View {
             }
         }
         .padding(.vertical, 4)
-        .listRowBackground(isSelected ? Color.cyan.opacity(0.06) : Color.clear)
+        .listRowBackground(isSelected ? Color.cyan.opacity(0.08) : Color.white.opacity(0.05))
+        .animation(.snappy(duration: 0.24), value: isSelected)
     }
 
     private var useTitle: String {

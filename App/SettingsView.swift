@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var lock = AppLock.shared
     @State private var showingSessionLog = false
 
     var body: some View {
@@ -55,6 +56,17 @@ struct SettingsView: View {
                     } label: {
                         Label("Routines", systemImage: "clock.arrow.2.circlepath")
                     }
+                }
+
+                Section {
+                    Toggle(isOn: $lock.isEnabled) {
+                        Label("Face ID Lock", systemImage: "faceid")
+                    }
+                    .accessibilityIdentifier("face-id-lock")
+                } header: {
+                    Text("Security")
+                } footer: {
+                    Text("Asks for Face ID or your passcode when Stardive comes to the front and hides your chats, code and browser behind a lock screen until you unlock it. Off by default.")
                 }
 
                 Section("Diagnostics") {

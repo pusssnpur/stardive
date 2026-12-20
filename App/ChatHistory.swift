@@ -99,6 +99,16 @@ final class ConversationStore: ObservableObject {
         persist()
     }
 
+    /// Gives a conversation a new title without touching its messages, and keeps
+    /// the new title on this iPhone.
+    func rename(_ id: UUID, to title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        conversations[index].title = trimmed
+        persist()
+    }
+
     func delete(_ id: UUID) {
         if let conversation = conversations.first(where: { $0.id == id }) {
             for file in conversation.messages.compactMap(\.imageFile) {

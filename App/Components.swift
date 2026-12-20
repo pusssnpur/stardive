@@ -79,27 +79,63 @@ struct StatusPill: View {
 }
 
 
+/// A soft spring press effect shared by the round and pill buttons.
+struct PressScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+/// The rounded glass fill and hairline border shared by pills in the header and composer.
+struct GlassPill: ViewModifier {
+    var active = false
+    var height: CGFloat = 36
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 9)
+            .frame(minHeight: height)
+            .background(active ? Color.cyan.opacity(0.9) : Color.white.opacity(0.09), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(active ? 0 : 0.08), lineWidth: 1))
+            .animation(.snappy(duration: 0.22), value: active)
+    }
+}
+
+extension View {
+    /// Styles a label as a rounded glass pill, lit cyan while active.
+    func glassPill(active: Bool = false, height: CGFloat = 36) -> some View {
+        modifier(GlassPill(active: active, height: height))
+    }
+}
+
 /// A round button for the floating top bar and the composer row.
 struct CircleIconButton: View {
     let title: String
     let systemImage: String
     var active: Bool = false
     var prominent: Bool = false
+    var size: CGFloat = 40
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .frame(width: size, height: size)
                 .foregroundStyle(prominent || active ? Color.black : Color.white)
                 .background(fill, in: Circle())
                 .overlay(
                     Circle()
                         .strokeBorder(.white.opacity(prominent || active ? 0 : 0.08), lineWidth: 1)
                 )
+                .animation(.snappy(duration: 0.22), value: active)
+                .animation(.snappy(duration: 0.22), value: prominent)
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
         .accessibilityLabel(title)
         .accessibilityValue(active ? "On" : "Off")
     }
@@ -111,18 +147,52 @@ struct CircleIconButton: View {
     }
 }
 
+/// The round model picker button in the composer, with a light that shows whether the
+/// chosen local model is downloaded.
+struct ModelSwitchButton: View {
+    let systemImage: String
+    let ready: Bool
+    var size: CGFloat = 36
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .bottomTrailing) {
+                Image(systemName: systemImage)
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .frame(width: size, height: size)
+                    .foregroundStyle(.white)
+                    .background(.white.opacity(0.09), in: Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                Circle()
+                    .fill(ready ? Color.green : Color.orange)
+                    .frame(width: 9, height: 9)
+                    .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.5))
+                    .offset(x: 1, y: 1)
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(PressScaleButtonStyle())
+        .accessibilityLabel("Choose model")
+        .accessibilityValue(ready ? "Downloaded" : "Not downloaded")
+        .animation(.snappy(duration: 0.22), value: ready)
+    }
+}
+
 /// The floating pill that switches between the Chat and Code tabs.
 struct TabSwitchPill: View {
     @ObservedObject private var inbox = ContextInbox.shared
+    @Namespace private var selection
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             segment(.chat, icon: "bubble.left.and.bubble.right", label: "Chat")
             segment(.code, icon: "folder", label: "Code")
         }
         .padding(3)
         .background(.white.opacity(0.09), in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .animation(.snappy(duration: 0.28), value: inbox.tab)
     }
 
     private func segment(_ tab: AppTab, icon: String, label: String) -> some View {
@@ -130,14 +200,74 @@ struct TabSwitchPill: View {
             inbox.tab = tab
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(inbox.tab == tab ? Color.white : Color.secondary)
-                .frame(width: 50, height: 34)
-                .background(inbox.tab == tab ? Color.white.opacity(0.14) : Color.clear, in: Capsule())
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(inbox.tab == tab ? Color.white : Color.white.opacity(0.45))
+                .frame(width: 52, height: 34)
+                .background {
+                    if inbox.tab == tab {
+                        Capsule()
+                            .fill(.white.opacity(0.15))
+                            .matchedGeometryEffect(id: "tab-selection", in: selection)
+                    }
+                }
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
         .accessibilityLabel(label)
         .accessibilityIdentifier("tab-switch-\(label.lowercased())")
+    }
+}
+
+/// The new conversation button: opens a menu to start a saved chat or an incognito
+/// one whose messages are kept only while it is open.
+struct NewConversationMenu: View {
+    let title: String
+    let newTitle: String
+    let incognitoTitle: String
+    var onNew: () -> Void
+    var onIncognito: () -> Void
+
+    var body: some View {
+        Menu {
+            Button {
+                onNew()
+            } label: {
+                Label(newTitle, systemImage: "square.and.pencil")
+            }
+            Button {
+                onIncognito()
+            } label: {
+                Label(incognitoTitle, systemImage: "eye.slash")
+            }
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .foregroundStyle(.black)
+                .background(.white, in: Circle())
+                .contentShape(Circle())
+        }
+        .accessibilityLabel(title)
+    }
+}
+
+/// A small marker in the header that the open conversation is incognito and not saved.
+struct IncognitoBadge: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "eye.slash")
+                .font(.caption2.weight(.semibold))
+            Text("Incognito · not saved")
+                .font(.caption.weight(.medium))
+        }
+        .foregroundStyle(.cyan)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.cyan.opacity(0.14), in: Capsule())
+        .overlay(Capsule().strokeBorder(.cyan.opacity(0.25), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Incognito conversation, not saved to history")
+        .accessibilityIdentifier("incognito-badge")
     }
 }
 
@@ -171,12 +301,14 @@ struct WorkStatusRow: View {
             Image(systemName: icon)
                 .font(.title3)
                 .foregroundStyle(.secondary)
+                .symbolEffect(.pulse, options: .repeating)
             Text(text)
                 .font(.subheadline.italic())
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("work-status")
     }
