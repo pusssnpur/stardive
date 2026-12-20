@@ -40,7 +40,7 @@ struct HistorySidebar: View {
     @State private var query = ""
     @State private var exportShare: ExportShare?
     @State private var renaming: Conversation?
-    @State private var newTitle = ""
+    @State private var renameDraft = ""
 
     private var matches: [ConversationMatch] {
         ConversationSearch.matches(store.conversations, query: query)
@@ -122,7 +122,7 @@ struct HistorySidebar: View {
             ),
             presenting: renaming
         ) { conversation in
-            TextField("Title", text: $newTitle)
+            TextField("Title", text: $renameDraft)
                 .accessibilityIdentifier("rename-title")
             Button("Save") { rename(conversation) }
                 .accessibilityIdentifier("rename-save")
@@ -133,12 +133,12 @@ struct HistorySidebar: View {
     }
 
     private func startRename(_ conversation: Conversation) {
-        newTitle = conversation.title
+        renameDraft = conversation.title
         renaming = conversation
     }
 
     private func rename(_ conversation: Conversation) {
-        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         onRename(conversation, trimmed)
         renaming = nil
