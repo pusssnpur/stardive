@@ -8,7 +8,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showingTalk = false
     @State private var showingNotifications = false
-    @State private var showingWelcome = !UserDefaults.standard.bool(forKey: WelcomeView.seenKey)    @State private var showingWelcome = !UserDefaults.standard.bool(forKey: WelcomeView.seenKey)
+    @State private var showingWelcome = !UserDefaults.standard.bool(forKey: WelcomeView.seenKey)
 
     var body: some View {
         TabView(selection: $inbox.tab) {
