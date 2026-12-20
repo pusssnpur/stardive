@@ -175,7 +175,7 @@ final class BrowserController: NSObject, ObservableObject, AVSpeechSynthesizerDe
         // A page that builds itself with scripts may still be drawing. Try once more
         // when nothing could be read yet.
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(for: .milliseconds(1500))
             guard let self, self.page == nil, self.currentURL != nil, !self.isLoadingPage else { return }
             self.isReadingPage = true
             self.capturePage()
@@ -432,7 +432,7 @@ struct BrowserView: View {
         guard !text.isEmpty else { return }
         dismiss()
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try? await Task.sleep(for: .milliseconds(350))
             switch tab {
             case .code: ContextInbox.shared.sendToCode(text)
             default: ContextInbox.shared.sendToChat(text)
@@ -772,7 +772,7 @@ private struct AskBrowserView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(.cyan)
                 .accessibilityIdentifier("browser-ask-send")
             }
@@ -834,7 +834,7 @@ private struct BrowserReaderView: View {
                         Button("Ask AI", systemImage: "sparkles") {
                             controller.showingReader = false
                             Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 350_000_000)
+                                try? await Task.sleep(for: .milliseconds(350))
                                 controller.showingAsk = true
                             }
                         }

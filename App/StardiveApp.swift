@@ -68,6 +68,15 @@ struct StardiveShortcuts: AppShortcutsProvider {
             systemImageName: "message"
         )
         AppShortcut(
+            intent: StartIncognitoChatIntent(),
+            phrases: [
+                "Start an incognito chat in \(.applicationName)",
+                "Start an incognito chat with \(.applicationName)",
+            ],
+            shortTitle: "Incognito Chat",
+            systemImageName: "eye.slash"
+        )
+        AppShortcut(
             intent: SendSnapIntent(),
             phrases: ["Send a snap with \(.applicationName)"],
             shortTitle: "Send Snap",

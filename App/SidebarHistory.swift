@@ -270,7 +270,7 @@ struct HistorySidebar: View {
         guard let url = ConversationExport.file(for: conversation, format: format) else { return }
         Task { @MainActor in
             // Let the menu close before the share sheet opens.
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(for: .milliseconds(200))
             exportShare = ExportShare(url: url)
         }
     }

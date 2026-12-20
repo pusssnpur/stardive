@@ -73,7 +73,7 @@ final class ScultaEngine {
         for _ in 0..<200 {
             if let pageError { throw Failure.build(pageError) }
             if pageReady, let webView { return webView }
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(for: .milliseconds(50))
         }
         throw Failure.engineNotReady
     }

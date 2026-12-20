@@ -24,6 +24,22 @@ struct RunStardiveTaskIntent: AppIntent {
     }
 }
 
+/// Opens Stardive in a fresh incognito chat with the composer ready so nothing
+/// is saved to history. Use it from Shortcuts or Siri.
+struct StartIncognitoChatIntent: AppIntent {
+    static var title: LocalizedStringResource = "Start Incognito Chat"
+    static var description = IntentDescription("Open Stardive in an incognito chat with the composer ready. Nothing is saved to history.")
+    static var openAppWhenRun: Bool = true
+
+    init() {}
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        ContextInbox.shared.startIncognitoChat()
+        return .result()
+    }
+}
+
 /// Opens an app, such as TikTok or Snapchat.
 struct OpenAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Open App with Stardive"

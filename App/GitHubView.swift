@@ -688,7 +688,7 @@ struct GitHubFileView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                             .tint(.cyan)
                             .accessibilityIdentifier("github-file-chat")
                             Button {
@@ -701,7 +701,7 @@ struct GitHubFileView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.glass)
                             .tint(.cyan)
                             .accessibilityIdentifier("github-file-code")
                         }

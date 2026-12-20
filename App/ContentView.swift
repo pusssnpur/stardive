@@ -6,6 +6,8 @@ struct ContentView: View {
     @ObservedObject private var routines = RoutineStore.shared
     @State private var showingSettings = false
     @State private var showingLocalModel = !UserDefaults.standard.bool(forKey: "localModelChosen")
+    @State private var showingDetour = false
+    @State private var detourDraft = ""
 
     var body: some View {
         VStack(spacing: 24) {
@@ -78,6 +80,23 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
             }
 
+            if session.canDetour {
+                Button {
+                    Haptics.tap()
+                    showingDetour = true
+                } label: {
+                    Label("Detour", systemImage: "arrow.triangle.turn.up.right.diamond")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.glass)
+                .tint(.cyan)
+                .accessibilityIdentifier("detour-button")
+                .padding(.horizontal, 24)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
             Button {
                 Task {
                     if session.isRunning || session.isStarting { await session.stop() } else { await session.start() }
@@ -88,7 +107,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.glassProminent)
             .tint(session.isRunning || session.isStarting ? .red : .accentColor)
             .disabled(session.isStopping)
             .accessibilityIdentifier("talk-button")
@@ -96,9 +115,24 @@ struct ContentView: View {
             .padding(.bottom, 24)
         }
         .accessibilityHidden(showingSettings)
+        .animation(.snappy(duration: 0.25), value: session.canDetour)
         .sheet(isPresented: $showingSettings) {
             SettingsView()
                 .disabled(!session.canConfigure)
+        }
+        .alert("Detour", isPresented: $showingDetour) {
+            TextField("Where should it go instead?", text: $detourDraft)
+                .accessibilityIdentifier("detour-input")
+            Button("Steer") {
+                if session.detour(detourDraft) {
+                    Haptics.selection()
+                    detourDraft = ""
+                }
+            }
+            .accessibilityIdentifier("detour-steer")
+            Button("Cancel", role: .cancel) { detourDraft = "" }
+        } message: {
+            Text("The agent stops what it is doing and carries on with your detour, so you can steer it without speaking.")
         }
         .onChange(of: session.canConfigure) { _, idle in
             if !idle { showingSettings = false }

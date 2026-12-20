@@ -99,7 +99,7 @@ struct WelcomeView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.glassProminent)
             .tint(.cyan)
             .padding(.horizontal, 24)
             .padding(.top, 18)

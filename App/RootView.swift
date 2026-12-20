@@ -12,18 +12,18 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $inbox.tab) {
-            ContentView()
-                .tabItem { Label("Agent", systemImage: "waveform") }
-                .tag(AppTab.agent)
-            ChatView()
-                .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
-                .tag(AppTab.chat)
-            CodeView()
-                .tabItem { Label("Code", systemImage: "chevron.left.forwardslash.chevron.right") }
-                .tag(AppTab.code)
-            ModelsHubView()
-                .tabItem { Label("Models", systemImage: "cube") }
-                .tag(AppTab.models)
+            Tab("Agent", systemImage: "waveform", value: AppTab.agent) {
+                ContentView()
+            }
+            Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: AppTab.chat) {
+                ChatView()
+            }
+            Tab("Code", systemImage: "chevron.left.forwardslash.chevron.right", value: AppTab.code) {
+                CodeView()
+            }
+            Tab("Models", systemImage: "cube", value: AppTab.models) {
+                ModelsHubView()
+            }
         }
         .tint(.cyan)
         .fullScreenCover(isPresented: $showingTalk) {
@@ -59,7 +59,8 @@ struct RootView: View {
             guard show else { return }
             inbox.showWelcome = false
             // Let the Settings sheet close before the welcome screen opens.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
                 showingWelcome = true
             }
         }

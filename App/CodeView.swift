@@ -678,7 +678,7 @@ struct CodeView: View {
     /// Animates every element of the build screen in when it comes to the front again.
     private func playEntrance() {
         entered = false
-        DispatchQueue.main.async {
+        Task { @MainActor in
             withAnimation(.snappy(duration: 0.35)) {
                 entered = true
             }

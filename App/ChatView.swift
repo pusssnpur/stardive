@@ -424,6 +424,7 @@ struct ChatView: View {
     @State private var editingMessage: ChatMessage?
     @State private var showingPrompts = false
     @State private var entered = false
+    @FocusState private var composerFocused: Bool
 
     var body: some View {
         SidebarOverlay(isOpen: $showingHistory) {
@@ -601,18 +602,31 @@ struct ChatView: View {
         }
         .onAppear {
             consumeContext()
+            consumeIncognitoRequest()
             playEntrance()
         }
         .onChange(of: inbox.tab) { _, tab in
             if tab == .chat { playEntrance() }
         }
         .onChange(of: inbox.chatRequest) { _, _ in consumeContext() }
+        .onChange(of: inbox.incognitoChatRequest) { _, _ in consumeIncognitoRequest() }
+    }
+
+    /// Starts the incognito chat a Shortcut or Siri asked for, with the composer ready.
+    private func consumeIncognitoRequest() {
+        guard inbox.incognitoChatRequest else { return }
+        inbox.incognitoChatRequest = false
+        controller.newIncognitoConversation()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            composerFocused = true
+        }
     }
 
     /// Animates every element of the chat in when it comes to the front again.
     private func playEntrance() {
         entered = false
-        DispatchQueue.main.async {
+        Task { @MainActor in
             withAnimation(.snappy(duration: 0.35)) {
                 entered = true
             }
@@ -735,6 +749,7 @@ struct ChatView: View {
     private var inputBar: some View {
         ComposerCard {
             TextField("Ask anything…", text: $draft, axis: .vertical)
+                .focused($composerFocused)
                 .lineLimit(1...5)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

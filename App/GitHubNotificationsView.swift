@@ -50,33 +50,13 @@ struct GitHubNotificationsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("Done")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.white.opacity(0.1), in: Capsule())
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("github-notifications-done")
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("github-notifications-done")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button {
+                    Button(markingAll ? "Marking…" : "Mark All Read") {
                         Task { await markAllRead() }
-                    } label: {
-                        Text(markingAll ? "Marking…" : "Mark All Read")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.white.opacity(0.1), in: Capsule())
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                     .disabled(items.isEmpty || markingAll)
                     .opacity(items.isEmpty ? 0.45 : 1)
                     .accessibilityIdentifier("github-notifications-mark-all")

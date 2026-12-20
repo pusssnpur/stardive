@@ -44,6 +44,8 @@ final class SessionController: ObservableObject {
     @Published private(set) var isStopping = false
     @Published private(set) var isRunning = false
     var canConfigure: Bool { !isRunning && !isStarting && !isStopping }
+    /// True when a task is running that a typed detour can steer.
+    var canDetour: Bool { isRunning && loop != nil }
     @Published private(set) var phase: Phase = .listening
     @Published private(set) var label = "Idle"
     @Published private(set) var heard = ""
@@ -398,6 +400,20 @@ final class SessionController: ObservableObject {
             problem = reason
             await stop()
         }
+    }
+
+    /// Steers the task in progress with typed words, as if the user had said them.
+    /// The loop treats new speech as a correction: the request in flight stops
+    /// and the next one carries on with the detour added. Returns false when
+    /// nothing is running to steer.
+    @discardableResult
+    func detour(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, isRunning, let loop else { return false }
+        utterances.append(trimmed)
+        log.add("detour: \(trimmed)")
+        Task { await loop.handle(utterance: trimmed) }
+        return true
     }
 
     /// Runs one task from Shortcuts or Siri without voice, then stops the session. The

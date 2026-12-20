@@ -21,8 +21,17 @@ final class ContextInbox: ObservableObject {
     @Published var chatRequest: ContextRequest?
     @Published var codeRequest: ContextRequest?
     @Published var showWelcome = false
+    /// True once when the app should open the Chat tab in a fresh incognito chat
+    /// with the composer ready.
+    @Published var incognitoChatRequest = false
 
     private init() {}
+
+    /// Asks the app to open the Chat tab in a fresh incognito chat right away.
+    func startIncognitoChat() {
+        incognitoChatRequest = true
+        tab = .chat
+    }
 
     func sendToChat(_ text: String) {
         chatRequest = ContextRequest(text: text)

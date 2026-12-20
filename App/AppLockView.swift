@@ -29,23 +29,21 @@ struct AppLockView: View {
                 } label: {
                     HStack(spacing: 8) {
                         if lock.isAsking {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.black)
+                            ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "faceid")
                         }
                         Text("Unlock")
                             .font(.headline)
                     }
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 13)
-                    .background(.white, in: Capsule())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
                 }
-                .buttonStyle(PressScaleButtonStyle())
+                .buttonStyle(.glassProminent)
+                .tint(.cyan)
                 .disabled(lock.isAsking)
                 .opacity(lock.isAsking ? 0.7 : 1)
+                .padding(.horizontal, 24)
                 .accessibilityIdentifier("app-lock-unlock")
             }
             .padding(24)
