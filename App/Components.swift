@@ -98,8 +98,8 @@ struct GlassPill: ViewModifier {
         content
             .padding(.horizontal, 9)
             .frame(minHeight: height)
-            .background(active ? Color.cyan.opacity(0.9) : Color.white.opacity(0.09), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(active ? 0 : 0.08), lineWidth: 1))
+            .background(active ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             .animation(.snappy(duration: 0.22), value: active)
     }
 }
@@ -123,14 +123,10 @@ struct CircleIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: size * 0.4, weight: .semibold))
+                .font(.system(size: size * 0.42, weight: .semibold))
                 .frame(width: size, height: size)
-                .foregroundStyle(prominent || active ? Color.black : Color.white)
+                .foregroundStyle(prominent || active ? Color.white : Color.accentColor)
                 .background(fill, in: Circle())
-                .overlay(
-                    Circle()
-                        .strokeBorder(.white.opacity(prominent || active ? 0 : 0.08), lineWidth: 1)
-                )
                 .animation(.snappy(duration: 0.22), value: active)
                 .animation(.snappy(duration: 0.22), value: prominent)
                 .contentShape(Circle())
@@ -141,9 +137,8 @@ struct CircleIconButton: View {
     }
 
     private var fill: Color {
-        if prominent { return .white }
-        if active { return .cyan.opacity(0.9) }
-        return .white.opacity(0.09)
+        if prominent || active { return .accentColor }
+        return Color(.secondarySystemBackground)
     }
 }
 
@@ -161,13 +156,12 @@ struct ModelSwitchButton: View {
                 Image(systemName: systemImage)
                     .font(.system(size: size * 0.42, weight: .semibold))
                     .frame(width: size, height: size)
-                    .foregroundStyle(.white)
-                    .background(.white.opacity(0.09), in: Circle())
-                    .overlay(Circle().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                    .foregroundStyle(Color.accentColor)
+                    .background(Color(.secondarySystemBackground), in: Circle())
                 Circle()
                     .fill(ready ? Color.green : Color.orange)
                     .frame(width: 9, height: 9)
-                    .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.5))
+                    .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
                     .offset(x: 1, y: 1)
             }
             .contentShape(Circle())
@@ -241,11 +235,6 @@ struct NewConversationMenu: View {
             }
         } label: {
             Image(systemName: "square.and.pencil")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 40, height: 40)
-                .foregroundStyle(.black)
-                .background(.white, in: Circle())
-                .contentShape(Circle())
         }
         .accessibilityLabel(title)
     }
@@ -322,15 +311,12 @@ struct ComposerCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             content()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 26))
-        .overlay(
-            RoundedRectangle(cornerRadius: 26)
-                .strokeBorder(.white.opacity(0.09), lineWidth: 1)
-        )
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+        .overlay(alignment: .top) {
+            Divider()
+        }
     }
 }
 
@@ -355,9 +341,9 @@ struct WebSourceChips: View {
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(.white.opacity(0.08), in: Capsule())
+                        .background(Color(.secondarySystemBackground), in: Capsule())
                         .overlay(
-                            Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                            Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                         )
                     }
                     .buttonStyle(.plain)
@@ -387,7 +373,7 @@ struct EditMessageSheet: View {
                 TextField("Message", text: $text, axis: .vertical)
                     .lineLimit(3...10)
                     .padding(12)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                     .accessibilityIdentifier("edit-message-text")
                 Text("Resending replaces this message and drops the replies that came after it.")
                     .font(.caption)
@@ -395,7 +381,7 @@ struct EditMessageSheet: View {
                 Spacer()
             }
             .padding(16)
-            .background(Color.black.ignoresSafeArea())
+            .background(Color(.systemBackground).ignoresSafeArea())
             .navigationTitle("Edit Message")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -428,7 +414,7 @@ struct RegenerateButton: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(.white.opacity(0.07), in: Capsule())
+                .background(Color(.secondarySystemBackground), in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("regenerate")

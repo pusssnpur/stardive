@@ -501,16 +501,12 @@ struct CodeView: View {
     @State private var browser: BrowserRequest?
     @State private var editingMessage: ChatMessage?
     @State private var showingPrompts = false
+    @State private var entered = false
 
     var body: some View {
         SidebarOverlay(isOpen: $showingHistory) {
+            NavigationStack {
             VStack(spacing: 0) {
-                header
-                if controller.isIncognito {
-                    IncognitoBadge()
-                        .padding(.bottom, 8)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
@@ -545,6 +541,9 @@ struct CodeView: View {
                         if searching { withAnimation(.snappy) { proxy.scrollTo("work-status", anchor: .bottom) } }
                     }
                 }
+                .opacity(entered ? 1 : 0)
+                .offset(y: entered ? 0 : 14)
+                .animation(.snappy(duration: 0.32).delay(0.03), value: entered)
                 if !controller.error.isEmpty {
                     ErrorNotice(message: controller.error) {
                         controller.error = ""
@@ -552,10 +551,48 @@ struct CodeView: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .opacity(entered ? 1 : 0)
+                    .offset(y: entered ? 0 : 14)
+                    .animation(.snappy(duration: 0.32).delay(0.05), value: entered)
                 }
                 inputBar
+                    .opacity(entered ? 1 : 0)
+                    .offset(y: entered ? 0 : 26)
+                    .animation(.snappy(duration: 0.34).delay(0.06), value: entered)
             }
-            .background(Color.black.ignoresSafeArea())
+            .background(Color(.systemBackground).ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("History", systemImage: "line.3.horizontal") {
+                        showingHistory = true
+                    }
+                    .accessibilityIdentifier("code-history")
+                }
+                ToolbarItem(placement: .principal) {
+                    if controller.isIncognito {
+                        IncognitoBadge()
+                    } else {
+                        Text(controller.current.messages.isEmpty ? "Code" : controller.current.title)
+                            .font(.headline)
+                            .lineLimit(1)
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Browser", systemImage: "globe") {
+                        browser = BrowserRequest()
+                    }
+                    .accessibilityIdentifier("code-browser")
+                    NewConversationMenu(
+                        title: "New build",
+                        newTitle: "New Build",
+                        incognitoTitle: "Incognito Build",
+                        onNew: { controller.newConversation() },
+                        onIncognito: { controller.newIncognitoConversation() }
+                    )
+                    .accessibilityIdentifier("code-new")
+                }
+            }
             .animation(.snappy(duration: 0.28), value: controller.error)
             .animation(.snappy(duration: 0.28), value: controller.isGenerating)
             .animation(.snappy(duration: 0.25), value: controller.isIncognito)
@@ -566,7 +603,6 @@ struct CodeView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             )
-            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingModels) {
                 LocalModelPicker(category: .code)
             }
@@ -602,6 +638,7 @@ struct CodeView: View {
                     draft = text
                 }
             }
+            }
         } sidebar: {
             HistorySidebar(
                 store: controller.store,
@@ -619,29 +656,23 @@ struct CodeView: View {
                 onDelete: { controller.delete($0) }
             )
         }
-        .onAppear { consumeContext() }
+        .onAppear {
+            consumeContext()
+            playEntrance()
+        }
+        .onChange(of: inbox.tab) { _, tab in
+            if tab == .code { playEntrance() }
+        }
         .onChange(of: inbox.codeRequest) { _, _ in consumeContext() }
     }
 
-    private var header: some View {
-        FloatingHeader {
-            CircleIconButton(title: "History", systemImage: "line.3.horizontal") {
-                showingHistory = true
+    /// Animates every element of the build screen in when it comes to the front again.
+    private func playEntrance() {
+        entered = false
+        DispatchQueue.main.async {
+            withAnimation(.snappy(duration: 0.35)) {
+                entered = true
             }
-            .accessibilityIdentifier("code-history")
-        } trailing: {
-            CircleIconButton(title: "Browser", systemImage: "globe", prominent: true) {
-                browser = BrowserRequest()
-            }
-            .accessibilityIdentifier("code-browser")
-            NewConversationMenu(
-                title: "New build",
-                newTitle: "New Build",
-                incognitoTitle: "Incognito Build",
-                onNew: { controller.newConversation() },
-                onIncognito: { controller.newIncognitoConversation() }
-            )
-            .accessibilityIdentifier("code-new")
         }
     }
 
@@ -683,8 +714,8 @@ struct CodeView: View {
             Text(text)
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                .padding(12)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
     }
@@ -697,9 +728,9 @@ struct CodeView: View {
                     editingMessage = message
                 } label: {
                     Text(message.text)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(.white)
                         .padding(10)
-                        .background(Color.blue.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Edit message: \(message.text)")
@@ -756,8 +787,9 @@ struct CodeView: View {
         ComposerCard {
             TextField(controller.mode == .model3d ? "Describe a 3D model or a change…" : "Describe what to build or change…", text: $draft, axis: .vertical)
                 .lineLimit(1...5)
-                .padding(.horizontal, 4)
-                .padding(.top, 2)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
                 .disabled(controller.isGenerating)
                 .accessibilityIdentifier("code-input")
             HStack(spacing: 5) {
@@ -880,7 +912,7 @@ struct CodeBlockView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.white.opacity(0.06))
+            .background(Color(.tertiarySystemBackground))
             Divider()
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
@@ -890,10 +922,10 @@ struct CodeBlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(.white.opacity(0.1), lineWidth: 1)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
         )
     }
 }

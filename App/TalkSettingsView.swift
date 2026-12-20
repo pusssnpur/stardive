@@ -115,8 +115,6 @@ struct TalkSettingsView: View {
                     Text("Speaks a short sample sentence with the chosen voice and speaking rate.")
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.black.ignoresSafeArea())
             .onDisappear { previewer.stop() }
             .navigationTitle("Talk Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -127,6 +125,5 @@ struct TalkSettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 }

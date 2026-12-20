@@ -45,7 +45,7 @@ struct ContentView: View {
                             Label(routine.name, systemImage: "play.circle")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
                         .disabled(!session.canConfigure)
@@ -55,7 +55,7 @@ struct ContentView: View {
                         Text(text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
-                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                     }
                     if session.isRunning, !session.heard.isEmpty, session.heard != session.utterances.last {
                         Text(session.heard)

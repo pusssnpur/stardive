@@ -39,9 +39,6 @@ struct LocalModelPicker: View {
                 .listRowBackground(Color.clear)
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(Color.black.ignoresSafeArea())
-            .tint(.cyan)
             .navigationTitle(category?.title ?? "Models")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search models")
@@ -53,7 +50,6 @@ struct LocalModelPicker: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder private func section(_ category: ModelCategory) -> some View {
@@ -215,7 +211,7 @@ struct LocalModelRow: View {
             }
         }
         .padding(.vertical, 4)
-        .listRowBackground(isSelected ? Color.cyan.opacity(0.08) : Color.white.opacity(0.05))
+        .listRowBackground(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
         .animation(.snappy(duration: 0.24), value: isSelected)
     }
 

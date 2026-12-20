@@ -10,22 +10,21 @@ struct RootView: View {
     @State private var showingNotifications = false
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            switch inbox.tab {
-            case .agent:
-                ContentView()
-            case .chat:
-                ChatView()
-            case .code:
-                CodeView()
-            case .models:
-                ModelsHubView()
-            }
+        TabView(selection: $inbox.tab) {
+            ContentView()
+                .tabItem { Label("Agent", systemImage: "waveform") }
+                .tag(AppTab.agent)
+            ChatView()
+                .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                .tag(AppTab.chat)
+            CodeView()
+                .tabItem { Label("Code", systemImage: "chevron.left.forwardslash.chevron.right") }
+                .tag(AppTab.code)
+            ModelsHubView()
+                .tabItem { Label("Models", systemImage: "cube") }
+                .tag(AppTab.models)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            FloatingTabBar()
-        }
+        .tint(.cyan)
         .fullScreenCover(isPresented: $showingTalk) {
             TalkModeView()
         }
@@ -52,51 +51,3 @@ struct RootView: View {
     }
 }
 
-/// The floating glass tab bar at the bottom of the app.
-struct FloatingTabBar: View {
-    @ObservedObject private var inbox = ContextInbox.shared
-    @Namespace private var selection
-
-    var body: some View {
-        HStack(spacing: 2) {
-            tab(.agent, icon: "waveform", label: "Agent")
-            tab(.chat, icon: "bubble.left.and.bubble.right", label: "Chat")
-            tab(.code, icon: "folder", label: "Code")
-            tab(.models, icon: "cube", label: "Models")
-        }
-        .padding(4)
-        .background(.white.opacity(0.08), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.09), lineWidth: 1))
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
-        .animation(.snappy(duration: 0.28), value: inbox.tab)
-    }
-
-    private func tab(_ tab: AppTab, icon: String, label: String) -> some View {
-        Button {
-            inbox.tab = tab
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                Text(label)
-                    .font(.system(size: 10, weight: .medium))
-            }
-            .foregroundStyle(inbox.tab == tab ? Color.white : Color.white.opacity(0.45))
-            .frame(maxWidth: .infinity)
-            .frame(height: 46)
-            .background {
-                if inbox.tab == tab {
-                    Capsule()
-                        .fill(.white.opacity(0.13))
-                        .matchedGeometryEffect(id: "app-tab-selection", in: selection)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressScaleButtonStyle())
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("app-tab-\(label.lowercased())")
-    }
-}
