@@ -121,7 +121,10 @@ struct CircleIconButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
             Image(systemName: systemImage)
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .frame(width: size, height: size)
@@ -173,42 +176,27 @@ struct ModelSwitchButton: View {
     }
 }
 
-/// The floating pill that switches between the Chat and Code tabs.
-struct TabSwitchPill: View {
-    @ObservedObject private var inbox = ContextInbox.shared
-    @Namespace private var selection
-
-    var body: some View {
-        HStack(spacing: 0) {
-            segment(.chat, icon: "bubble.left.and.bubble.right", label: "Chat")
-            segment(.code, icon: "folder", label: "Code")
-        }
-        .padding(3)
-        .background(.white.opacity(0.09), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
-        .animation(.snappy(duration: 0.28), value: inbox.tab)
+/// Small haptic taps that make controls and results feel physical.
+@MainActor
+enum Haptics {
+    /// A light tap when pressing a control.
+    static func tap() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
-    private func segment(_ tab: AppTab, icon: String, label: String) -> some View {
-        Button {
-            inbox.tab = tab
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(inbox.tab == tab ? Color.white : Color.white.opacity(0.45))
-                .frame(width: 52, height: 34)
-                .background {
-                    if inbox.tab == tab {
-                        Capsule()
-                            .fill(.white.opacity(0.15))
-                            .matchedGeometryEffect(id: "tab-selection", in: selection)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressScaleButtonStyle())
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("tab-switch-\(label.lowercased())")
+    /// A soft tap when picking a tab, answer mode or model.
+    static func selection() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    /// A success tap when an answer or download finishes.
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// A warning tap when something fails.
+    static func warning() {
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
     }
 }
 
@@ -224,11 +212,13 @@ struct NewConversationMenu: View {
     var body: some View {
         Menu {
             Button {
+                Haptics.selection()
                 onNew()
             } label: {
                 Label(newTitle, systemImage: "square.and.pencil")
             }
             Button {
+                Haptics.selection()
                 onIncognito()
             } label: {
                 Label(incognitoTitle, systemImage: "eye.slash")
@@ -257,26 +247,6 @@ struct IncognitoBadge: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Incognito conversation, not saved to history")
         .accessibilityIdentifier("incognito-badge")
-    }
-}
-
-/// A floating top bar: round buttons at the edges and the tab switch in the middle.
-struct FloatingHeader<Leading: View, Trailing: View>: View {
-    @ViewBuilder let leading: () -> Leading
-    @ViewBuilder let trailing: () -> Trailing
-
-    var body: some View {
-        ZStack {
-            HStack {
-                leading()
-                Spacer(minLength: 0)
-                HStack(spacing: 8) { trailing() }
-            }
-            TabSwitchPill()
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
     }
 }
 

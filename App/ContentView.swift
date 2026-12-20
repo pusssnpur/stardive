@@ -89,7 +89,7 @@ struct ContentView: View {
                     .padding(.vertical, 16)
             }
             .buttonStyle(.borderedProminent)
-            .tint(session.isRunning || session.isStarting ? .red : .blue)
+            .tint(session.isRunning || session.isStarting ? .red : .accentColor)
             .disabled(session.isStopping)
             .accessibilityIdentifier("talk-button")
             .padding(.horizontal, 24)
@@ -206,7 +206,7 @@ struct ModelPickers: View {
             .buttonStyle(.borderless)
             .padding(.leading, 16)
             .padding(.trailing, 8)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
 
             Text(hint)
                 .font(.footnote)
@@ -253,7 +253,7 @@ private struct LevelBar: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.12))
+                Capsule().fill(Color(.tertiarySystemFill))
                 Capsule()
                     .fill(.cyan)
                     .frame(width: max(6, proxy.size.width * CGFloat(level)))

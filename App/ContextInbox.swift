@@ -20,6 +20,7 @@ final class ContextInbox: ObservableObject {
     @Published var tab: AppTab = .agent
     @Published var chatRequest: ContextRequest?
     @Published var codeRequest: ContextRequest?
+    @Published var showWelcome = false
 
     private init() {}
 

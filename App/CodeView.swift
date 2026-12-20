@@ -596,6 +596,15 @@ struct CodeView: View {
             .animation(.snappy(duration: 0.28), value: controller.error)
             .animation(.snappy(duration: 0.28), value: controller.isGenerating)
             .animation(.snappy(duration: 0.25), value: controller.isIncognito)
+            .onChange(of: controller.isGenerating) { _, generating in
+                if !generating, let last = controller.current.messages.last,
+                   last.role == .assistant, !last.text.isEmpty {
+                    Haptics.success()
+                }
+            }
+            .onChange(of: controller.error) { _, message in
+                if !message.isEmpty { Haptics.warning() }
+            }
             .background(
                 ScultaWebHost()
                     .frame(width: 1, height: 1)
@@ -855,7 +864,7 @@ struct CodeView: View {
                     .font(.caption2)
             }
             .font(.caption.weight(.medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .glassPill(height: 36)
         }
         .buttonStyle(PressScaleButtonStyle())

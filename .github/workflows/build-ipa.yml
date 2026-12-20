@@ -81,7 +81,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
-          DEFAULT_RELEASE_TAG: v1.3.0
+          DEFAULT_RELEASE_TAG: v1.4.0
         run: |
           set -euo pipefail
           TAG="${RELEASE_TAG_INPUT:-}"
@@ -92,7 +92,9 @@ jobs:
           Unsigned IPA.
 
           Includes:
-          - A polished chat and code UI with a floating glass tab bar, a model selector in the composer and smoother animations
+          - A native iOS look with a standard tab bar, navigation bars, system lists and sheets
+          - A first-run welcome tour, a time-of-day greeting and haptic feedback on controls, replies and errors
+          - An animated Chat and Code switch with every element sliding in
           - An AI browser with web search, page reading, Ask AI, Read Aloud and browser history
           - Context compaction so long conversations keep going without filling the model context
           - Saved prompts sheet with reordering, chat search, Markdown/JSON export and pinned conversations

@@ -218,10 +218,10 @@ struct ModelsHubView: View {
             }
         }
         .padding(16)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
         .overlay(
             RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
         )
         .padding(.vertical, 4)
     }

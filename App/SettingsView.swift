@@ -3,7 +3,16 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var lock = AppLock.shared
+    @ObservedObject private var inbox = ContextInbox.shared
     @State private var showingSessionLog = false
+
+    /// The app version and build number, shown in About.
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = info?["CFBundleVersion"] as? String ?? "1"
+        return "\(short) (\(build))"
+    }
 
     var body: some View {
         NavigationStack {
@@ -82,6 +91,22 @@ struct SettingsView: View {
                     ModelPickers()
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                }
+
+                Section {
+                    LabeledContent("Version", value: Self.version)
+                    Button {
+                        UserDefaults.standard.set(false, forKey: WelcomeView.seenKey)
+                        inbox.showWelcome = true
+                        dismiss()
+                    } label: {
+                        Label("Show Welcome Again", systemImage: "sparkles")
+                    }
+                    .accessibilityIdentifier("show-welcome")
+                } header: {
+                    Text("About Stardive")
+                } footer: {
+                    Text("Your chats, photos, voice and local models stay on this iPhone. Nothing leaves it unless you turn on web search, GitHub or an API key.")
                 }
             }
             .navigationTitle("Settings")

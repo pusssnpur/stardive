@@ -546,6 +546,15 @@ struct ChatView: View {
             .animation(.snappy(duration: 0.28), value: controller.error)
             .animation(.snappy(duration: 0.28), value: controller.isGenerating)
             .animation(.snappy(duration: 0.25), value: controller.isIncognito)
+            .onChange(of: controller.isGenerating) { _, generating in
+                if !generating, let last = controller.current.messages.last,
+                   last.role == .assistant, !last.text.isEmpty {
+                    Haptics.success()
+                }
+            }
+            .onChange(of: controller.error) { _, message in
+                if !message.isEmpty { Haptics.warning() }
+            }
             .sheet(isPresented: $showingModels) {
                 LocalModelPicker(category: .chat)
             }
@@ -616,12 +625,21 @@ struct ChatView: View {
         inbox.chatRequest = nil
     }
 
+    private var greeting: String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 5..<12: "Good morning"
+        case 12..<17: "Good afternoon"
+        case 17..<22: "Good evening"
+        default: "Still up?"
+        }
+    }
+
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("What can I help with?")
+            Text(greeting)
                 .font(.title2.weight(.semibold))
                 .padding(.top, 24)
-            Text("Chat, send photos, or turn on web search to let the AI look things up. Tap the top globe to open its own browser and read any page.")
+            Text("What can I help with? Chat, send photos, or turn on web search to let the AI look things up. Tap the top globe to open its own browser and read any page.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
@@ -791,7 +809,7 @@ struct ChatView: View {
                     .font(.caption2)
             }
             .font(.caption.weight(.medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .glassPill(height: 36)
         }
         .buttonStyle(PressScaleButtonStyle())
