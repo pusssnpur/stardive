@@ -952,8 +952,10 @@ struct CodeBlockView: View {
                 Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     UIPasteboard.general.string = code
                     copied = true
+                    Haptics.success()
                 }
                 .font(.caption)
+                .contentTransition(.symbolEffect(.replace))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

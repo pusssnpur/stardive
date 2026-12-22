@@ -564,7 +564,7 @@ struct TalkModeView: View {
 
     /// A living mesh gradient that shifts slowly with the voice's colour.
     private var orbGradient: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let a = Float((sin(t / 5) + 1) / 2)
             let b = Float((cos(t / 7) + 1) / 2)

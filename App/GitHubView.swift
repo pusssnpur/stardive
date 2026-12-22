@@ -816,6 +816,7 @@ struct GitHubNewIssueView: View {
         } catch {
             if !Task.isCancelled {
                 self.error = GitHubController.message(for: error)
+                Haptics.warning()
             }
         }
     }
@@ -1253,6 +1254,7 @@ struct GitHubPushView: View {
                 )
                 pushedRepoName = repo.fullName
                 openedPullRequest = pull
+                Haptics.success()
             } else {
                 var lastURL: URL?
                 for file in uploads {
@@ -1268,6 +1270,7 @@ struct GitHubPushView: View {
         } catch {
             if !Task.isCancelled {
                 self.error = GitHubController.message(for: error)
+                Haptics.warning()
             }
         }
     }

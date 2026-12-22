@@ -94,7 +94,7 @@ struct AmbientBackground: View {
     ]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let x = Float((sin(t / 9) + 1) / 2)
             let y = Float((cos(t / 13) + 1) / 2)

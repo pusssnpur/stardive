@@ -225,6 +225,7 @@ struct LocalModelRow: View {
     }
 
     private func use() {
+        Haptics.selection()
         store.select(option)
         if option.category == .vision, session.canConfigure {
             session.actionChoice = .localAI

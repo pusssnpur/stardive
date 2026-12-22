@@ -103,6 +103,7 @@ struct TalkSettingsView: View {
 
                 Section {
                     Button {
+                        Haptics.tap()
                         previewer.toggle(settings.previewUtterance())
                     } label: {
                         Label(
