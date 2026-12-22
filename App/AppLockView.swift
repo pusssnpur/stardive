@@ -7,7 +7,9 @@ struct AppLockView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AmbientBackground()
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
             VStack(spacing: 14) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 30, weight: .semibold))

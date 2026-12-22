@@ -530,6 +530,7 @@ struct CodeView: View {
                         .padding(.bottom, 12)
                         .animation(.snappy(duration: 0.28), value: controller.current.messages.count)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: controller.current.messages.last?.text) { _, _ in
                         guard let last = controller.current.messages.last else { return }
                         withAnimation(.snappy(duration: 0.28)) { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -692,41 +693,76 @@ struct CodeView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(controller.mode == .model3d ? "What should we model?" : "What should we build?")
-                .font(.title2.weight(.semibold))
-                .padding(.top, 24)
-            Text(controller.mode == .model3d
-                 ? "Describe a 3D part or object. The model writes Sculta code and the Sculta engine builds a 3D preview you can turn and export as GLB. Every build is saved in history."
-                 : "Describe a website, a game or a script. The reply shows code blocks with copy and preview buttons. Every build is saved in history.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(spacing: 22) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .frame(width: 104, height: 104)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 32, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                    )
+                    .shadow(color: .accentColor.opacity(0.3), radius: 26)
+                Image(systemName: controller.mode == .model3d ? "cube.transparent.fill" : "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 38, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            VStack(spacing: 8) {
+                Text(controller.mode == .model3d ? "What should we model?" : "What should we build?")
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                Text(controller.mode == .model3d
+                     ? "Describe a 3D part. The AI writes Sculta code and the Sculta engine builds a preview you can turn and export as GLB."
+                     : "Describe a website, a game or a script. The reply shows code blocks with copy and preview buttons.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 if controller.mode == .model3d {
-                    promptSuggestion("Model a 5-hole mounting flange.")
-                    promptSuggestion("Model a pair of meshing spur gears.")
-                    promptSuggestion("Model a ceramic mug with a handle.")
+                    promptSuggestion("Model a 5-hole mounting flange.", icon: "circle.hexagongrid.fill")
+                    promptSuggestion("Model a pair of meshing spur gears.", icon: "gearshape.2.fill")
+                    promptSuggestion("Model a ceramic mug with a handle.", icon: "cup.and.saucer.fill")
+                    promptSuggestion("Model a bracket with rounded edges.", icon: "wrench.and.screwdriver.fill")
                 } else {
-                    promptSuggestion("Build a landing page for a coffee shop.")
-                    promptSuggestion("Make a snake game in one HTML file.")
-                    promptSuggestion("Write a Python script that renames files.")
+                    promptSuggestion("Build a landing page for a coffee shop.", icon: "cup.and.saucer.fill")
+                    promptSuggestion("Make a snake game in one HTML file.", icon: "gamecontroller.fill")
+                    promptSuggestion("Write a Python script that renames files.", icon: "terminal.fill")
+                    promptSuggestion("Build a budget tracker with charts.", icon: "chart.bar.fill")
                 }
             }
             .padding(.top, 4)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, 44)
     }
 
-    private func promptSuggestion(_ text: String) -> some View {
+    private func promptSuggestion(_ text: String, icon: String) -> some View {
         Button {
+            Haptics.selection()
             draft = text
         } label: {
-            Text(text)
-                .font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(text)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+            .padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.08), lineWidth: 1)
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
     }
 
     @ViewBuilder private func messageView(_ message: ChatMessage) -> some View {

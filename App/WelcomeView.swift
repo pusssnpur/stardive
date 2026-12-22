@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The first-run welcome screen: what Stardive does and that it all stays on this iPhone.
+/// The first-run welcome tour: what Stardive does and that it all stays on this iPhone.
 struct WelcomeView: View {
     static let seenKey = "stardiveWelcomeSeen"
 
@@ -31,82 +31,103 @@ struct WelcomeView: View {
     private var current: Page { Self.pages[page] }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                if page == Self.pages.count - 1 {
-                    Button("Skip") { finish() }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("welcome-skip")
+        ZStack {
+            AmbientBackground()
+            LinearGradient(
+                colors: [Color.black.opacity(0.15), Color.black.opacity(0.55)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    if page < Self.pages.count - 1 {
+                        Button("Skip") { finish() }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .accessibilityIdentifier("welcome-skip")
+                    }
                 }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
+                .padding(.horizontal, 22)
+                .padding(.top, 12)
 
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
 
-            VStack(spacing: 22) {
-                ZStack {
-                    Circle()
-                        .fill(.cyan.opacity(0.16))
-                        .frame(width: 120, height: 120)
-                    Image(systemName: current.symbol)
-                        .font(.system(size: 48, weight: .semibold))
-                        .foregroundStyle(.cyan)
-                        .contentTransition(.symbolEffect(.replace))
+                VStack(spacing: 26) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 40, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                            .frame(width: 140, height: 140)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 40, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.2), lineWidth: 1)
+                            )
+                            .shadow(color: .cyan.opacity(0.35), radius: 30)
+                        Image(systemName: current.symbol)
+                            .font(.system(size: 54, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: page)
+                    }
+                    .animation(.snappy(duration: 0.4), value: page)
+
+                    VStack(spacing: 12) {
+                        Text(current.title)
+                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                        Text(current.text)
+                            .font(.body)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(3)
+                        Text(current.footnote)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.cyan.opacity(0.9))
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 28)
+                }
+                .id(page)
+                .transition(.asymmetric(
+                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                    removal: .move(edge: .leading).combined(with: .opacity)
+                ))
+                .animation(.snappy(duration: 0.35), value: page)
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 8) {
+                    ForEach(0..<Self.pages.count, id: \.self) { index in
+                        Capsule()
+                            .fill(index == page ? Color.cyan : Color.white.opacity(0.25))
+                            .frame(width: index == page ? 26 : 8, height: 8)
+                    }
                 }
                 .animation(.snappy(duration: 0.3), value: page)
+                .padding(.bottom, 20)
 
-                Text(current.title)
-                    .font(.title.weight(.bold))
-                    .multilineTextAlignment(.center)
-                Text(current.text)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Text(current.footnote)
-                    .font(.footnote)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, 28)
-            .id(page)
-            .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            .animation(.snappy(duration: 0.3), value: page)
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 7) {
-                ForEach(0..<Self.pages.count, id: \.self) { index in
-                    Capsule()
-                        .fill(index == page ? Color.cyan : Color(.tertiarySystemFill))
-                        .frame(width: index == page ? 22 : 7, height: 7)
+                Button {
+                    Haptics.tap()
+                    if page < Self.pages.count - 1 {
+                        page += 1
+                    } else {
+                        finish()
+                    }
+                } label: {
+                    Text(page == Self.pages.count - 1 ? "Get Started" : "Continue")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
                 }
+                .buttonStyle(.glassProminent)
+                .tint(.cyan)
+                .padding(.horizontal, 26)
+                .padding(.bottom, 22)
+                .accessibilityIdentifier("welcome-continue")
             }
-            .animation(.snappy(duration: 0.25), value: page)
-
-            Button {
-                Haptics.tap()
-                if page < Self.pages.count - 1 {
-                    page += 1
-                } else {
-                    finish()
-                }
-            } label: {
-                Text(page == Self.pages.count - 1 ? "Get Started" : "Continue")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(.cyan)
-            .padding(.horizontal, 24)
-            .padding(.top, 18)
-            .padding(.bottom, 20)
-            .accessibilityIdentifier("welcome-continue")
         }
-        .background(Color(.systemBackground).ignoresSafeArea())
         .onAppear { Haptics.selection() }
     }
 

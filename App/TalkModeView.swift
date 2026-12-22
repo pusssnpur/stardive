@@ -538,20 +538,17 @@ struct TalkModeView: View {
         case .thinking: 0.94
         case .idle: 1
         }
+        let glow = orbColor
         return ZStack {
             Circle()
-                .fill(orbColor.opacity(0.25))
-                .frame(width: 230, height: 230)
+                .fill(glow.opacity(0.24))
+                .frame(width: 240, height: 240)
+                .blur(radius: 26)
                 .scaleEffect(pulse)
                 .animation(.easeInOut(duration: 0.15), value: pulse)
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [orbColor.opacity(0.95), orbColor.opacity(0.45)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 170, height: 170)
+            orbGradient
+                .frame(width: 176, height: 176)
+                .clipShape(Circle())
                 .scaleEffect(pulse)
                 .animation(.easeInOut(duration: 0.15), value: pulse)
                 .overlay {
@@ -559,8 +556,28 @@ struct TalkModeView: View {
                         .font(.system(size: 54, weight: .medium))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.pulse, isActive: talk.state == .thinking)
                 }
-                .shadow(color: orbColor.opacity(0.6), radius: 24)
+                .shadow(color: glow.opacity(0.6), radius: 26)
+        }
+    }
+
+    /// A living mesh gradient that shifts slowly with the voice's colour.
+    private var orbGradient: some View {
+        TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let a = Float((sin(t / 5) + 1) / 2)
+            let b = Float((cos(t / 7) + 1) / 2)
+            let color = orbColor
+            return MeshGradient(width: 2, height: 2, points: [
+                [0, 0], [1, 0],
+                [a, 1], [1 - b, 1],
+            ], colors: [
+                color,
+                color.opacity(0.55),
+                color.opacity(0.7),
+                color.opacity(0.95),
+            ])
         }
     }
 

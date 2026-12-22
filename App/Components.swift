@@ -79,6 +79,37 @@ struct StatusPill: View {
 }
 
 
+/// A slow-moving mesh gradient that gives the app a living backdrop.
+struct AmbientBackground: View {
+    private let colors: [Color] = [
+        Color(red: 0.01, green: 0.04, blue: 0.10),
+        Color(red: 0.02, green: 0.20, blue: 0.32),
+        Color(red: 0.00, green: 0.02, blue: 0.07),
+        Color(red: 0.06, green: 0.10, blue: 0.34),
+        Color(red: 0.02, green: 0.24, blue: 0.38),
+        Color(red: 0.01, green: 0.06, blue: 0.16),
+        Color(red: 0.05, green: 0.17, blue: 0.32),
+        Color(red: 0.02, green: 0.10, blue: 0.24),
+        Color(red: 0.01, green: 0.03, blue: 0.09),
+    ]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let x = Float((sin(t / 9) + 1) / 2)
+            let y = Float((cos(t / 13) + 1) / 2)
+            MeshGradient(width: 3, height: 3, points: [
+                [0, 0], [0.5, 0], [1, 0],
+                [x * 0.35, 0.5], [0.5 + (y - 0.5) * 0.3, 0.5], [1 - x * 0.3, 0.5],
+                [0, 1], [0.5, 1], [1, 1],
+            ], colors: colors)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A soft spring press effect shared by the round and pill buttons.
 struct PressScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -121,27 +152,32 @@ struct CircleIconButton: View {
     var action: () -> Void
 
     var body: some View {
+        Group {
+            if prominent || active {
+                button.buttonStyle(.glassProminent)
+            } else {
+                button.buttonStyle(.glass)
+            }
+        }
+        .tint(prominent || active ? .accentColor : nil)
+        .accessibilityLabel(title)
+        .accessibilityValue(active ? "On" : "Off")
+        .animation(.snappy(duration: 0.22), value: active)
+        .animation(.snappy(duration: 0.22), value: prominent)
+    }
+
+    private var button: some View {
         Button {
             Haptics.tap()
             action()
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: size * 0.42, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: size, height: size)
-                .foregroundStyle(prominent || active ? Color.white : Color.accentColor)
-                .background(fill, in: Circle())
-                .animation(.snappy(duration: 0.22), value: active)
-                .animation(.snappy(duration: 0.22), value: prominent)
-                .contentShape(Circle())
         }
-        .buttonStyle(PressScaleButtonStyle())
-        .accessibilityLabel(title)
-        .accessibilityValue(active ? "On" : "Off")
-    }
-
-    private var fill: Color {
-        if prominent || active { return .accentColor }
-        return Color(.secondarySystemBackground)
+        .buttonBorderShape(.circle)
+        .controlSize(size >= 40 ? .regular : .small)
     }
 }
 
@@ -154,22 +190,25 @@ struct ModelSwitchButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
             ZStack(alignment: .bottomTrailing) {
                 Image(systemName: systemImage)
                     .font(.system(size: size * 0.42, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
                     .frame(width: size, height: size)
-                    .foregroundStyle(Color.accentColor)
-                    .background(Color(.secondarySystemBackground), in: Circle())
                 Circle()
                     .fill(ready ? Color.green : Color.orange)
                     .frame(width: 9, height: 9)
                     .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
                     .offset(x: 1, y: 1)
             }
-            .contentShape(Circle())
         }
-        .buttonStyle(PressScaleButtonStyle())
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(size >= 40 ? .regular : .small)
         .accessibilityLabel("Choose model")
         .accessibilityValue(ready ? "Downloaded" : "Not downloaded")
         .animation(.snappy(duration: 0.22), value: ready)

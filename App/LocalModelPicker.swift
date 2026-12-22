@@ -148,6 +148,7 @@ struct LocalModelRow: View {
                         HStack(spacing: 6) {
                             Text("\(Int(progress * 100))%")
                                 .monospacedDigit()
+                                .contentTransition(.numericText())
                             if let speed = store.speed(for: option) {
                                 Text(speed.summary)
                                     .foregroundStyle(.secondary)

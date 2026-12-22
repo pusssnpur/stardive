@@ -453,6 +453,7 @@ struct ChatView: View {
                         .padding(.bottom, 8)
                         .animation(.snappy(duration: 0.28), value: controller.current.messages.count)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: controller.current.messages.last?.text) { _, _ in
                         guard let last = controller.current.messages.last else { return }
                         withAnimation(.snappy(duration: 0.28)) { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -649,34 +650,67 @@ struct ChatView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(greeting)
-                .font(.title2.weight(.semibold))
-                .padding(.top, 24)
-            Text("What can I help with? Chat, send photos, or turn on web search to let the AI look things up. Tap the top globe to open its own browser and read any page.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 8) {
-                promptSuggestion("Tell me something fun about space.")
-                promptSuggestion("Help me plan a weekend in Lisbon.")
-                promptSuggestion("Write a short bedtime story about a robot.")
-                promptSuggestion("What is on my screen? Send a photo to ask.")
+        VStack(spacing: 22) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .frame(width: 104, height: 104)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 32, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                    )
+                    .shadow(color: .cyan.opacity(0.28), radius: 26)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundStyle(.cyan)
+                    .symbolEffect(.bounce, value: controller.current.messages.count)
+            }
+            VStack(spacing: 8) {
+                Text(greeting)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                Text("What can I help with? Chat, send photos, or turn on web search. Tap the top globe to have the AI browse and read pages for you.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                promptSuggestion("Tell me something fun about space.", icon: "moon.stars.fill")
+                promptSuggestion("Help me plan a weekend in Lisbon.", icon: "map.fill")
+                promptSuggestion("Write a short bedtime story about a robot.", icon: "book.fill")
+                promptSuggestion("What is on my screen? Send a photo to ask.", icon: "camera.fill")
             }
             .padding(.top, 4)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, 44)
     }
 
-    private func promptSuggestion(_ text: String) -> some View {
+    private func promptSuggestion(_ text: String, icon: String) -> some View {
         Button {
+            Haptics.selection()
             draft = text
         } label: {
-            Text(text)
-                .font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.cyan)
+                Text(text)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+            .padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.08), lineWidth: 1)
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
     }
 
     @ViewBuilder private func bubble(_ message: ChatMessage) -> some View {
